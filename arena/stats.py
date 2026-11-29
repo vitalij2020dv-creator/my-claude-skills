@@ -43,3 +43,26 @@ def agent_rating(records: list[dict], agent: str, horizon: int,
     result.update(accuracy=accuracy, baseline=baseline, rating=rating,
                   violations=violations, status=status)
     return result
+
+
+def debate_credit(records: list[dict], agent: str, horizon: int | None = None,
+                  window: int = ROLLING_WINDOW) -> dict:
+    """Заслуги в споре (Q37 А): доля границ (минимум и максимум), которые агент угадал
+    ближе всех к фактическому минимуму и максимуму дня. Ничьи делят заслугу между агентами."""
+    scored = [r for r in records
+              if r.get("outcome") and r["outcome"].get("credit") is not None
+              and r["agents"].get(agent, {}).get("included")
+              and (horizon is None or r["horizon"] == horizon)]
+    scored.sort(key=lambda r: r["target_date"])
+    scored = scored[-window:]
+
+    n = len(scored)
+    if n == 0:
+        return {"agent": agent, "n": 0, "won": 0, "total": 0, "share": None,
+                "status": "нет данных"}
+    won = sum(agent in r["outcome"]["credit"]["low"] for r in scored) + \
+        sum(agent in r["outcome"]["credit"]["high"] for r in scored)
+    total = 2 * n
+    status = "мало данных" if n < MIN_SAMPLE else "оценка готова"
+    return {"agent": agent, "n": n, "won": won, "total": total,
+            "share": won / total, "status": status}

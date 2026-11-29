@@ -1,6 +1,7 @@
-"""Агенты: каждый агент — один вызов Claude API с инструкцией из agents/{name}.md.
+"""Агенты: каждый агент — вызовы Claude API с инструкцией из agents/{name}.md.
 
 Версия агента — хеш текста инструкции (Q26): любая правка человека даёт новую версию.
+Во втором раунде спора к инструкции добавляются правила из agents/debate.md (Q34).
 """
 
 import hashlib
@@ -47,10 +48,13 @@ def _call_model(client, system: str, content: dict, feedback: list | None = None
 
 def run_agent_once(agent: Agent, ticker: str, as_of: date, horizon: int, facts: dict,
                    own_history: dict, client, dry_run: bool,
-                   feedback: list | None = None) -> dict:
-    """Один вызов агента. Возвращает разобранный ответ (ещё без проверки ОТК)."""
+                   feedback: list | None = None, debate: dict | None = None) -> dict:
+    """Один вызов агента. Возвращает разобранный ответ (ещё без проверки ОТК).
+
+    debate=None — первый раунд. Иначе — второй раунд спора: передаём позиции других агентов.
+    """
     if dry_run:
-        return {"status": "dry_run", "score": 0.0, "adjust": 0.0,
+        return {"status": "dry_run", "score": 0.0, "low": None, "high": None,
                 "reasoning": "dry-run: модель не вызывалась", "past_effect": "", "cited": []}
     if client is None:
         raise RuntimeError("Нет клиента Anthropic: задайте ANTHROPIC_API_KEY или используйте --dry-run")
@@ -64,12 +68,16 @@ def run_agent_once(agent: Agent, ticker: str, as_of: date, horizon: int, facts: 
         "facts": facts,
         "own_history": own_history,
     }
-    text = _call_model(client, agent.prompt, payload, feedback)
+    system = agent.prompt
+    if debate is not None:
+        payload["debate"] = debate
+        system += "\n\n" + (PROMPTS_DIR / "debate.md").read_text(encoding="utf-8")
+    text = _call_model(client, system, payload, feedback)
     try:
         parsed = parse_json_reply(text)
         parsed["status"] = "ok"
     except (ValueError, json.JSONDecodeError):
-        parsed = {"status": "invalid", "score": None, "adjust": None,
+        parsed = {"status": "invalid", "score": None, "low": None, "high": None,
                   "reasoning": text[:500], "past_effect": "", "cited": []}
     return parsed
 

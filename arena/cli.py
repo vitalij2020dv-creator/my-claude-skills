@@ -33,11 +33,15 @@ def _print_forecast(rec: dict) -> None:
           f"(базовый коридор {rec['baseline']['low']:.2f}–{rec['baseline']['high']:.2f})")
     if v["missing_groups"]:
         print(f"Нет данных или исключены: {', '.join(v['missing_groups'])}")
-    print("\nАгенты:")
+    print(f"Раундов спора: {rec.get('debate_rounds', 1)}")
+    print("\nАгенты (минимум — максимум после спора):")
     for name, r in rec["agents"].items():
         flag = "в вердикте" if r["included"] else "исключён"
         score = "—" if r["score"] is None else f"{r['score']:+.2f}"
-        print(f"  {name:<12} {flag:<10} оценка {score:>6}  версия {r['version']}")
+        bounds = "—" if r["low"] is None else f"{r['low']:.2f} — {r['high']:.2f}"
+        changed = " (изменил позицию)" if r.get("round1") and r["included"] and \
+            (r["round1"]["low"], r["round1"]["high"]) != (r["low"], r["high"]) else ""
+        print(f"  {name:<12} {flag:<10} оценка {score:>6}  {bounds}{changed}  версия {r['version']}")
         if r["violations"]:
             for viol in r["violations"]:
                 print(f"      ОТК [{viol['severity']}] {viol['code']}: {viol['detail']}")
@@ -76,6 +80,13 @@ def cmd_report(args) -> int:
                 continue
             print(f"{name:<12}{horizon:>5}{r['n']:>5}{r['accuracy']:>8.0%}{r['baseline']:>8.0%}"
                   f"{r['rating']:>9.1f}  {r['status']}")
+
+    print(f"\n{'агент':<12}{'заслуги в споре':>30}")
+    for name in AGENTS:
+        c = stats.debate_credit(records, name)
+        if c["n"]:
+            print(f"{name:<12}{c['won']:>3} из {c['total']:<3} границ ({c['share']:.0%})  "
+                  f"сессий {c['n']}, {c['status']}")
     return 0
 
 

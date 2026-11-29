@@ -1,14 +1,15 @@
-"""Оркестратор: прогноз по тикеру на целевую дату (Q5, Q6, Q7, Q9, Q14, Q15, Q19).
+"""Оркестратор: прогноз по тикеру на целевую дату.
 
-Поток:
-  1. Берём историю только до дня, предшествующего целевой дате (point-in-time, Q15).
-  2. Строим базовый коридор по исторической волатильности (Q7).
-  3. Собираем факты по группам и параллельно запускаем агентов (Q4).
-  4. Каждый ответ проходит ОТК; при нарушении — один перезапуск (Q23).
-  5. Вердикт: средняя оценка и сдвиг коридора по допущенным агентам (Q9).
-     Нехватка групп — вердикт «неполный» без рекомендации (Q19).
-     Критичное нарушение — вердикт заблокирован (Q24).
-  6. Запись в журнал; часть прогнозов помечается на человеческую проверку (Q29).
+Поток (Q5, Q6, Q7, Q9, Q14, Q15, Q19, Q34–Q38):
+  1. Историю берём только до дня, предшествующего целевой дате (Q15).
+  2. Базовый коридор по исторической волатильности — для сравнения (Q7, Q32).
+  3. Раунд 1: агенты параллельно предлагают минимум, максимум и оценку (Q4).
+  4. Каждый ответ проходит ОТК; при нарушении один перезапуск (Q23).
+  5. Раунд 2 спора (Q34 Б): допущенные агенты видят позиции других и могут пересмотреть свои.
+     Спор только в живых прогнозах, без backtest (Q38 Б).
+  6. Итог: медиана минимумов и максимумов допущенных агентов (Q35 А),
+     средняя оценка для вердикта. Критичное нарушение блокирует вердикт (Q24).
+  7. Запись в журнал. После сессии — заслуги по каждой границе (Q36 А).
 """
 
 import hashlib
@@ -17,10 +18,11 @@ import statistics
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
-from . import qc, stats
+from . import qc
 from .agents import load_agent, logic_check, run_agent_once
-from .config import (AGENTS, CORRIDOR_Z, ENABLE_LOGIC_QC, INDEXES, MAX_AGENT_ATTEMPTS,
-                     MAX_HORIZON, REVIEW_SAMPLE_RATE, VERDICT_LEVEL, VOL_LOOKBACK)
+from .config import (AGENTS, CORRIDOR_Z, DEBATE_ROUNDS, ENABLE_LOGIC_QC, INDEXES,
+                     MAX_AGENT_ATTEMPTS, MAX_HORIZON, REVIEW_SAMPLE_RATE, VERDICT_LEVEL,
+                     VOL_LOOKBACK)
 from .journal import Journal
 
 
@@ -76,7 +78,7 @@ def index_facts(label: str, bars, as_of: date) -> dict:
     return facts
 
 
-def build_context(ticker: str, bars, as_of: date, source, start: date) -> dict:
+def build_context(bars, as_of: date, source, start: date) -> dict:
     """Факты по группам агентов. Группы без источника остаются пустыми (нет данных)."""
     context = {group: {} for group in AGENTS}
     context["technical"] = technical_facts(bars, as_of)
@@ -90,48 +92,80 @@ def build_context(ticker: str, bars, as_of: date, source, start: date) -> dict:
 
 
 def _own_history(records: list[dict], agent: str) -> dict:
+    from . import stats
     rating = stats.agent_rating(records, agent, horizon=1)
     return {"n": rating["n"], "accuracy_pct": None if rating["accuracy"] is None
             else round(rating["accuracy"] * 100, 1), "status": rating["status"]}
 
 
-def _run_checked(agent_name: str, ticker, as_of, horizon, facts, history, client,
-                 dry_run, close) -> dict:
-    agent = load_agent(agent_name)
-    if not facts:  # нет данных — не вызываем модель и не выдаём нейтральный ответ даже в dry-run
-        return {"included": False, "status": "нет данных", "score": None, "adjust": None,
-                "reasoning": "", "past_effect": "", "cited": [], "violations": [],
-                "version": agent.version, "attempts": 0}
+def _position(result: dict) -> dict:
+    return {"score": result.get("score"), "low": result.get("low"), "high": result.get("high")}
 
-    feedback, raw, violations = None, {}, []
-    attempts = 0
+
+def _run_checked(agent_name: str, ticker, as_of, horizon, facts, history, client,
+                 dry_run, close, baseline, debate: dict | None = None) -> dict:
+    agent = load_agent(agent_name)
+    if not facts:  # нет данных — модель не вызываем, нейтральных ответов нет даже в dry-run
+        return {"included": False, "status": "нет данных", "score": None, "low": None,
+                "high": None, "reasoning": "", "past_effect": "", "cited": [],
+                "violations": [], "version": agent.version, "attempts": 0}
+
+    feedback, raw, violations, attempts = None, {}, [], 0
     for attempts in range(1, MAX_AGENT_ATTEMPTS + 1):
         raw = run_agent_once(agent, ticker, as_of, horizon, facts, history, client,
-                             dry_run, feedback)
-        violations = qc.check_output(raw, as_of, facts)
-        if not dry_run and ENABLE_LOGIC_QC and client is not None and not qc.has_critical(violations) \
-                and raw.get("status") == "ok":
+                             dry_run, feedback, debate)
+        if dry_run and raw.get("low") is None:  # в dry-run границы — базовый коридор
+            raw["low"], raw["high"] = baseline
+            raw["score"] = 0.0
+        violations = qc.check_output(raw, as_of, facts, close)
+        if (not dry_run and ENABLE_LOGIC_QC and client is not None
+                and not qc.has_critical(violations) and raw.get("status") == "ok"):
             for issue in logic_check(agent, raw, facts, client):
                 violations.append(qc.violation("logic", qc.MINOR, issue))
         if not violations:
             break
         feedback = violations
 
-    included = qc.is_included(raw, violations)
-    center_price = close * (1 + raw["adjust"]) if included else close
     return {
-        "included": included,
+        "included": qc.is_included(raw, violations),
         "status": raw.get("status"),
         "score": raw.get("score"),
-        "adjust": raw.get("adjust"),
+        "low": raw.get("low"),
+        "high": raw.get("high"),
         "reasoning": raw.get("reasoning", ""),
         "past_effect": raw.get("past_effect", ""),
         "cited": raw.get("cited", []),
         "violations": violations,
         "attempts": attempts,
         "version": agent.version,
-        "center": center_price,
     }
+
+
+def run_debate(results: dict, ticker, as_of, horizon, context, histories, client,
+               dry_run, close, baseline, pool) -> int:
+    """Раунд спора (Q34). Меняет results на месте. Возвращает число выполненных раундов."""
+    active = [g for g, r in results.items() if r["included"]]
+    for g in results:
+        results[g]["round1"] = _position(results[g])
+    if DEBATE_ROUNDS < 2 or len(active) < 2:
+        return 1
+
+    futures = {}
+    for g in active:
+        others = [{"agent": h, **_position(results[h]), "reasoning": results[h]["reasoning"]}
+                  for h in active if h != g]
+        debate = {"round": 2, "own_round1": results[g]["round1"], "others": others}
+        futures[g] = pool.submit(_run_checked, g, ticker, as_of, horizon, context[g],
+                                 histories[g], client, dry_run, close, baseline, debate)
+    for g, future in futures.items():
+        second = future.result()
+        round1 = results[g]["round1"]
+        if second["included"]:
+            second["round1"] = round1
+            results[g] = second
+        else:  # второй раунд не прошёл ОТК — остаётся позиция первого раунда
+            results[g]["debate_failed"] = True
+    return DEBATE_ROUNDS
 
 
 def aggregate(results: dict, close: float, sigma: float, horizon: int) -> dict:
@@ -141,10 +175,13 @@ def aggregate(results: dict, close: float, sigma: float, horizon: int) -> dict:
 
     if included:
         score = statistics.mean(r["score"] for r in included)
-        adjust = statistics.mean(r["adjust"] for r in included)
+        low = statistics.median(r["low"] for r in included)
+        high = statistics.median(r["high"] for r in included)
     else:
-        score, adjust = 0.0, 0.0
-    low, high = corridor(close * (1 + adjust), sigma, horizon)
+        score = 0.0
+        low, high = corridor(close, sigma, horizon)
+    if not low < high:  # медианы сошлись — берём базовый коридор
+        low, high = corridor(close, sigma, horizon)
 
     if blocked:
         label = "заблокирован ОТК"
@@ -163,11 +200,26 @@ def aggregate(results: dict, close: float, sigma: float, horizon: int) -> dict:
         "score": round(score, 3),
         "low": round(low, 4),
         "high": round(high, 4),
+        "method": "медиана предложений агентов",
         "blocked": blocked,
         "complete": complete,
         "missing_groups": missing,
         "recommendation": label if complete else None,
     }
+
+
+def assign_credit(positions: dict, day_low: float, day_high: float) -> dict:
+    """Заслуги по каждой границе (Q36 А): ближе всех к фактическому минимуму и максимуму дня.
+    При равенстве заслуга делится между всеми равными."""
+    if not positions:
+        return {"low": [], "high": []}
+
+    def closest(key: str, target: float) -> list[str]:
+        distance = {g: abs(p[key] - target) for g, p in positions.items()}
+        best = min(distance.values())
+        return sorted(g for g, d in distance.items() if d == best)
+
+    return {"low": closest("low", day_low), "high": closest("high", day_high)}
 
 
 def _needs_review(ticker: str, target: date, verdict: dict) -> bool:
@@ -177,8 +229,8 @@ def _needs_review(ticker: str, target: date, verdict: dict) -> bool:
     return int(digest[:8], 16) / 0xFFFFFFFF < REVIEW_SAMPLE_RATE
 
 
-def run_forecast(ticker: str, target: date, source, journal: Journal,
-                 client=None, dry_run: bool = False) -> dict:
+def run_forecast(ticker: str, target: date, source, journal: Journal, client=None,
+                 dry_run: bool = False, debate: bool = True) -> dict:
     ticker = ticker.upper()
     if target.weekday() >= 5:
         raise ValueError(f"{target} — выходной день")
@@ -197,21 +249,20 @@ def run_forecast(ticker: str, target: date, source, journal: Journal,
 
     close = bars[-1].close
     base_low, base_high = corridor(close, sigma, horizon)
-    context = build_context(ticker, bars, as_of, source, start)
+    baseline = (base_low, base_high)
+    context = build_context(bars, as_of, source, start)
     records = journal.records()
     histories = {name: _own_history(records, name) for name in AGENTS}
 
     with ThreadPoolExecutor(max_workers=len(AGENTS)) as pool:
         futures = {
             name: pool.submit(_run_checked, name, ticker, as_of, horizon, context[name],
-                              histories[name], client, dry_run, close)
+                              histories[name], client, dry_run, close, baseline)
             for name in AGENTS
         }
         results = {name: future.result() for name, future in futures.items()}
-
-    for result in results.values():
-        if result["included"] and result["center"] is not None:
-            result["low"], result["high"] = corridor(result["center"], sigma, horizon)
+        rounds = run_debate(results, ticker, as_of, horizon, context, histories, client,
+                            dry_run, close, baseline, pool) if debate else 1
 
     verdict = aggregate(results, close, sigma, horizon)
     record = {
@@ -221,6 +272,7 @@ def run_forecast(ticker: str, target: date, source, journal: Journal,
         "horizon": horizon,
         "close_as_of": close,
         "sigma_daily": round(sigma, 6),
+        "debate_rounds": rounds,
         "baseline": {"low": round(base_low, 4), "high": round(base_high, 4)},
         "agents": results,
         "verdict": verdict,
@@ -233,7 +285,7 @@ def run_forecast(ticker: str, target: date, source, journal: Journal,
 
 
 def score_pending(journal: Journal, source, ticker: str | None = None) -> int:
-    """Проверка точности (Q10): дописывает фактический исход в прогнозы, у которых он уже есть."""
+    """Проверка точности (Q10) и заслуг в споре (Q36): дописывает исход, когда биржа прошла."""
     updated = 0
     for record in journal.records(ticker):
         if record.get("outcome"):
@@ -242,14 +294,19 @@ def score_pending(journal: Journal, source, ticker: str | None = None) -> int:
         bars = source.bars(record["ticker"], target, target)
         if not bars:
             continue  # торги ещё не прошли
-        close = bars[0].close
-        hit_agent = {name: r["low"] <= close <= r["high"]
-                     for name, r in record["agents"].items() if r["included"]}
+        bar = bars[0]
+        close = bar.close
+        included = {g: r for g, r in record["agents"].items() if r["included"]}
         record["outcome"] = {
             "close": close,
-            "hit_agent": hit_agent,
+            "day_low": bar.low,
+            "day_high": bar.high,
+            "hit_agent": {g: r["low"] <= close <= r["high"] for g, r in included.items()},
             "hit_baseline": record["baseline"]["low"] <= close <= record["baseline"]["high"],
-            "hit_verdict": (record["verdict"]["low"] <= close <= record["verdict"]["high"]),
+            "hit_verdict": record["verdict"]["low"] <= close <= record["verdict"]["high"],
+            "credit": assign_credit(
+                {g: {"low": r["low"], "high": r["high"]} for g, r in included.items()},
+                bar.low, bar.high),
         }
         journal.save(record)
         updated += 1

@@ -109,7 +109,7 @@ def test_corridor_is_symmetric_and_grows_with_horizon():
 def test_qc_flags_lookahead_and_fabricated_facts():
     as_of = date(2026, 11, 2)
     facts = {"close": {"value": 101.5, "date": "2026-11-02"}}
-    raw = {"score": 0.5, "adjust": 0.01, "reasoning": "ok", "cited": [
+    raw = {"score": 0.5, "low": 99.0, "high": 101.0, "reasoning": "ok", "cited": [
         {"name": "close", "value": 101.5, "date": "2026-11-03"},  # будущее
         {"name": "news_x", "date": "2026-11-02"},                 # выдуман
     ]}
@@ -118,10 +118,55 @@ def test_qc_flags_lookahead_and_fabricated_facts():
 
 
 def test_qc_minor_format_issue_does_not_exclude_agent():
-    raw = {"score": 0.3, "adjust": 0.01, "reasoning": "", "cited": []}
-    violations = qc.check_output(raw, date(2026, 11, 2), {})
+    raw = {"score": 0.3, "low": 99.0, "high": 101.0, "reasoning": "", "cited": []}
+    violations = qc.check_output(raw, date(2026, 11, 2), {}, close=100.0)
     assert violations and not qc.has_critical(violations)
     assert qc.is_included(raw, violations)
+
+
+def test_qc_rejects_inverted_or_far_bounds():
+    as_of = date(2026, 11, 2)
+    inverted = {"score": 0.0, "low": 105.0, "high": 100.0, "reasoning": "x", "cited": []}
+    far = {"score": 0.0, "low": 50.0, "high": 101.0, "reasoning": "x", "cited": []}
+    assert not qc.is_included(inverted, qc.check_output(inverted, as_of, {}, close=100.0))
+    assert not qc.is_included(far, qc.check_output(far, as_of, {}, close=100.0))
+    ok = {"score": 0.0, "low": 99.0, "high": 101.0, "reasoning": "x", "cited": []}
+    assert qc.is_included(ok, qc.check_output(ok, as_of, {}, close=100.0))
+
+
+def test_assign_credit_goes_to_closest_bound_per_side():
+    positions = {
+        "news": {"low": 98.0, "high": 103.0},
+        "sector": {"low": 99.5, "high": 104.0},
+        "technical": {"low": 97.0, "high": 110.0},
+    }
+    credit = fc.assign_credit(positions, day_low=99.0, day_high=103.2)
+    assert credit["low"] == ["sector"]   # 99.5 ближе к 99.0, чем 98.0 и 97.0
+    assert credit["high"] == ["news"]    # 103.0 ближе к 103.2, чем 104.0 и 110.0
+    assert fc.assign_credit({}, 1.0, 2.0) == {"low": [], "high": []}
+
+
+def test_debate_round_runs_for_agents_with_data(prices, journal, target):
+    rec = fc.run_forecast("ABC", target, CsvPriceSource(prices), journal, dry_run=True)
+    assert rec["debate_rounds"] == 2
+    for name in ("technical", "sector"):
+        assert rec["agents"][name]["included"]
+        assert "round1" in rec["agents"][name]
+    single = fc.run_forecast("ABC", target, CsvPriceSource(prices), journal, dry_run=True,
+                             debate=False)
+    assert single["debate_rounds"] == 1
+
+
+def test_debate_credit_counts_won_bounds():
+    records = [{
+        "target_date": f"2026-01-{i:02d}", "horizon": 1,
+        "agents": {"news": {"included": True, "violations": []}},
+        "outcome": {"hit_agent": {"news": True}, "hit_baseline": True,
+                    "credit": {"low": ["news"], "high": []}},
+    } for i in range(1, 21)]
+    result = stats.debate_credit(records, "news")
+    assert result["n"] == 20 and result["won"] == 20 and result["total"] == 40
+    assert result["share"] == 0.5
 
 
 def test_rating_passes_only_above_threshold_and_baseline():
