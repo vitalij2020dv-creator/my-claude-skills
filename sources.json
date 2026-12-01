@@ -1,3 +1,7 @@
 {
-  "ORCL": {"news_url": "https://www.oracle.com/news/"}
+  "ORCL": {
+    "news_url": "https://www.oracle.com/news/",
+    "name": "Oracle",
+    "name_ru": "Oracle"
+  }
 }

@@ -363,7 +363,7 @@ def parse_feed(xml_text: str) -> list[dict]:
                 if when:
                     break
         summary = ""
-        for key in ("description", "summary", "content"):
+        for key in ("full-text", "description", "summary", "content"):
             if key in fields and fields[key].text:
                 summary = re.sub(r"<[^>]+>", " ", fields[key].text)
                 summary = re.sub(r"\s+", " ", summary).strip()
@@ -484,8 +484,10 @@ def _is_feed(text: str) -> bool:
 # ---------- сторонние бесплатные источники ----------
 
 SOURCE_LABELS = {"site": "сайт компании", "sec": "SEC 8-K", "yahoo": "Yahoo Finance",
-                 "google": "Google News", "gdelt": "GDELT"}
-EXTRA_SOURCES = ("sec", "yahoo", "google", "gdelt")
+                 "google": "Google News", "gdelt": "GDELT", "rbc": "РБК"}
+EXTRA_SOURCES = ("sec", "yahoo", "google", "gdelt", "rbc")
+RBC_SEARCH = "https://www.rbc.ru/search/ajax/?project=rbcnews&query={q}&dateFrom={start}&dateTo={end}"
+RBC_RSS = "https://rssexport.rbc.ru/rbcnews/news/30/full.rss"
 SEC_ITEMS = {
     "1.01": "заключение существенного договора", "1.02": "расторжение существенного договора",
     "1.03": "банкротство", "2.01": "покупка или продажа активов",
@@ -564,6 +566,42 @@ def items_from_gdelt(data: dict) -> list[dict]:
         if a.get("title") and a.get("url"):
             out.append({"title": a["title"].strip(), "url": a["url"], "date": when, "summary": "",
                         "source": "GDELT" + (f" · {a['domain']}" if a.get("domain") else "")})
+    return out
+
+
+def items_from_rbc_search(data: dict) -> list[dict]:
+    """Ответ поиска РБК. Формат проверен не вживую, поэтому разбор терпим к названиям полей."""
+    raw = data.get("items") or data.get("data") or data.get("results") or []
+    out = []
+    for a in raw if isinstance(raw, list) else []:
+        title = str(a.get("title") or a.get("name") or "").strip()
+        url = str(a.get("fronturl") or a.get("url") or a.get("link") or "")
+        when = None
+        for key in ("publish_date_t", "publish_date", "date", "published"):
+            value = a.get(key)
+            if isinstance(value, (int, float)) and value > 1e9:
+                when = datetime.fromtimestamp(value, timezone.utc).date()
+            elif value:
+                when = parse_date(str(value))
+            if when:
+                break
+        summary = re.sub(r"<[^>]+>", " ", str(a.get("anons") or a.get("body") or a.get("text") or ""))
+        if title and url.startswith("http"):
+            out.append({"title": title, "url": url, "date": when, "summary": re.sub(r"\s+", " ", summary).strip(),
+                        "source": "РБК" + (f" · {a['category']}" if a.get("category") else "")})
+    return out
+
+
+def items_from_rbc_rss(feed_items: list[dict], names: list[str]) -> list[dict]:
+    """Общая лента РБК: оставляем только материалы, где упомянута компания."""
+    patterns = [re.compile(r"(?<![0-9A-Za-zА-Яа-яЁё])" + re.escape(n) + r"(?![0-9A-Za-zА-Яа-яЁё])", re.I)
+                for n in names if n and len(n) >= 3]
+    out = []
+    for i in feed_items:
+        haystack = f"{i['title']} {i.get('summary', '')}"
+        if any(p.search(haystack) for p in patterns):
+            out.append({"title": i["title"], "url": i["url"], "date": i["date"],
+                        "summary": i.get("summary", "")[:TEXT_CHARS], "source": "РБК · лента"})
     return out
 
 
@@ -723,6 +761,20 @@ class NewsProvider:
             url = ("https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=50"
                    f"&sort=datedesc&query={q}&startdatetime={start}&enddatetime={end}")
             return items_from_gdelt(json.loads(self.fetcher.get(url)))
+        if key == "rbc":
+            conf = self.sources.get(ticker.upper(), {})
+            name_ru = conf.get("name_ru") or name
+            start = (as_of - timedelta(days=EXTRA_LOOKBACK_DAYS)).strftime("%d.%m.%Y")
+            url = RBC_SEARCH.format(q=urllib.parse.quote(name_ru), start=start, end=as_of.strftime("%d.%m.%Y"))
+            try:
+                found = items_from_rbc_search(json.loads(self.fetcher.get(url)))
+            except (OSError, RuntimeError, PermissionError, ValueError) as exc:
+                found = []
+                self.last_report.setdefault("errors", []).append(f"РБК поиск: {exc}")
+            if found:
+                return found
+            names = [name_ru, name, ticker.split(".")[0].upper()]
+            return items_from_rbc_rss(parse_feed(self.fetcher.get(RBC_RSS)), names)
         if key == "sec":
             if self.sec_client is None:
                 from .fundamentals import EdgarClient
