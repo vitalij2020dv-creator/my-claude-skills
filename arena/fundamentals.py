@@ -129,6 +129,11 @@ class EdgarClient:
                 return f"{int(row['cik_str']):010d}"
         raise ValueError(f"{ticker} не найден в SEC (только компании США)")
 
+    def submissions(self, ticker: str) -> dict:
+        """Список подач компании в SEC (формы, даты, пункты 8-K)."""
+        cik = self.cik(ticker)
+        return self._get_json(f"https://data.sec.gov/submissions/CIK{cik}.json", f"submissions-{cik}")
+
     def facts(self, ticker: str, as_of: date) -> dict:
         cik = self.cik(ticker)
         data = self._get_json(

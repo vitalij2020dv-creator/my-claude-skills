@@ -30,7 +30,7 @@ import urllib.parse
 import urllib.request
 import urllib.robotparser
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -39,9 +39,12 @@ from .config import DATA_DIR, ROOT
 
 USER_AGENT = "ArenaResearch/0.1 (personal research tool)"
 MAX_BYTES = 3_000_000
-MAX_REQUESTS = 14          # на один прогноз, включая robots.txt
+MAX_REQUESTS = 24          # на один прогноз, включая robots.txt (сайт компании + ленты)
 MAX_ITEMS = 6              # сколько материалов агент читает целиком
-LOOKBACK_DAYS = 120        # новости старше этого срока не берём
+LOOKBACK_DAYS = 120        # материалы сайта компании старше этого срока не берём
+EXTRA_LOOKBACK_DAYS = 30   # сторонние новости: только последние 30 дней
+MAX_TOTAL = 12             # всего материалов агенту
+MAX_PER_EXTRA = 4          # не больше стольких из одного стороннего источника
 TEXT_CHARS = 1500          # сколько текста материала передаём агенту
 SOURCES_FILE = ROOT / "sources.json"
 
@@ -365,8 +368,10 @@ def parse_feed(xml_text: str) -> list[dict]:
                 summary = re.sub(r"<[^>]+>", " ", fields[key].text)
                 summary = re.sub(r"\s+", " ", summary).strip()
                 break
+        publisher = (fields["source"].text or "").strip() if "source" in fields else ""
         if title and link:
-            items.append({"url": link, "title": title, "date": when, "summary": summary})
+            items.append({"url": link, "title": title, "date": when, "summary": summary,
+                          "publisher": publisher})
     return items
 
 
@@ -476,8 +481,117 @@ def _is_feed(text: str) -> bool:
 
 # ---------- поставщик фактов для агента ----------
 
+# ---------- сторонние бесплатные источники ----------
+
+SOURCE_LABELS = {"site": "сайт компании", "sec": "SEC 8-K", "yahoo": "Yahoo Finance",
+                 "google": "Google News", "gdelt": "GDELT"}
+EXTRA_SOURCES = ("sec", "yahoo", "google", "gdelt")
+SEC_ITEMS = {
+    "1.01": "заключение существенного договора", "1.02": "расторжение существенного договора",
+    "1.03": "банкротство", "2.01": "покупка или продажа активов",
+    "2.02": "результаты деятельности (отчётность)", "2.03": "новые долговые обязательства",
+    "2.04": "ускоренное погашение долга", "2.05": "расходы на реструктуризацию",
+    "2.06": "обесценение активов", "3.01": "угроза делистинга", "3.02": "продажа акций без регистрации",
+    "4.01": "смена аудитора", "4.02": "недостоверность прежней отчётности",
+    "5.01": "смена контроля", "5.02": "изменения в руководстве или совете директоров",
+    "5.03": "изменения устава", "5.07": "итоги голосования акционеров",
+    "7.01": "раскрытие информации (Reg FD)", "8.01": "прочие существенные события",
+}
+CORP_SUFFIX = re.compile(r"[,.]?\s+(corporation|corp|incorporated|inc|ltd|limited|plc|co|company|holdings|group)\.?$", re.I)
+
+
+def clean_company_name(name: str) -> str:
+    name = (name or "").strip()
+    for _ in range(2):
+        name = CORP_SUFFIX.sub("", name).strip()
+    return name
+
+
+def yahoo_company_name(ticker: str) -> str | None:
+    try:
+        import yfinance as yf
+        info = yf.Ticker(ticker).info or {}
+        return info.get("shortName") or info.get("longName")
+    except Exception:
+        return None
+
+
+def yahoo_news(ticker: str) -> list:
+    import yfinance as yf
+    return yf.Ticker(ticker).news or []
+
+
+def _title_key(title: str) -> str:
+    return re.sub(r"[^0-9a-zа-яё]+", "", title.lower())[:60]
+
+
+def items_from_yahoo(raw: list) -> list[dict]:
+    """Новости yfinance: новый формат ({'content': {...}}) и старый (плоский словарь)."""
+    out = []
+    for entry in raw:
+        c = entry.get("content") if isinstance(entry.get("content"), dict) else entry
+        title = str(c.get("title") or "").strip()
+        url = ((c.get("canonicalUrl") or {}).get("url") or (c.get("clickThroughUrl") or {}).get("url")
+               or c.get("link") or "")
+        when = parse_date(str(c.get("pubDate") or c.get("displayTime") or ""))
+        if when is None and isinstance(c.get("providerPublishTime"), (int, float)):
+            when = datetime.fromtimestamp(c["providerPublishTime"], timezone.utc).date()
+        publisher = (c.get("provider") or {}).get("displayName") or c.get("publisher") or ""
+        if title and url:
+            out.append({"title": title, "url": url, "date": when, "summary": str(c.get("summary") or ""),
+                        "source": "Yahoo Finance" + (f" · {publisher}" if publisher else "")})
+    return out
+
+
+def items_from_google(feed_items: list[dict]) -> list[dict]:
+    out = []
+    for i in feed_items:
+        title, publisher = i["title"], i.get("publisher", "")
+        if publisher and title.endswith(" - " + publisher):
+            title = title[: -len(publisher) - 3].strip()
+        elif not publisher and " - " in title:
+            title, publisher = title.rsplit(" - ", 1)
+        out.append({"title": title, "url": i["url"], "date": i["date"], "summary": "",
+                    "source": "Google News" + (f" · {publisher}" if publisher else "")})
+    return out
+
+
+def items_from_gdelt(data: dict) -> list[dict]:
+    out = []
+    for a in data.get("articles", []) or []:
+        seen = str(a.get("seendate") or "")
+        when = _valid(int(seen[:4]), int(seen[4:6]), int(seen[6:8])) if re.match(r"^20\d{6}", seen) else None
+        if a.get("title") and a.get("url"):
+            out.append({"title": a["title"].strip(), "url": a["url"], "date": when, "summary": "",
+                        "source": "GDELT" + (f" · {a['domain']}" if a.get("domain") else "")})
+    return out
+
+
+def items_from_sec(data: dict, cik: str) -> list[dict]:
+    recent = data.get("filings", {}).get("recent", {})
+    out = []
+    for i, form in enumerate(recent.get("form", [])):
+        if form not in ("8-K", "8-K/A"):
+            continue
+        filed = parse_date(recent["filingDate"][i])
+        codes = [c.strip() for c in str((recent.get("items") or [""] * (i + 1))[i]).split(",") if c.strip()]
+        meaning = "; ".join(SEC_ITEMS.get(c, f"пункт {c}") for c in codes if c != "9.01") or "существенное событие"
+        accession = recent["accessionNumber"][i].replace("-", "")
+        url = (f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}/"
+               f"{recent.get('primaryDocument', [''] * (i + 1))[i]}")
+        out.append({"title": f"Форма {form}: {meaning}", "url": url, "date": filed, "summary": "",
+                    "source": "SEC 8-K"})
+    return out
+
+
+# ---------- поставщик фактов для агента ----------
+
 class NewsProvider:
-    def __init__(self, fetcher=None, sources_path: Path = SOURCES_FILE, website_lookup=yahoo_website):
+    """Сначала сайт компании (читается целиком), затем бесплатные сторонние источники
+    (заголовки и краткие описания). Сбой одного источника не мешает остальным."""
+
+    def __init__(self, fetcher=None, sources_path: Path = SOURCES_FILE, website_lookup=yahoo_website,
+                 extra=EXTRA_SOURCES, name_lookup=yahoo_company_name, yahoo=yahoo_news, sec_client=None):
         self.fetcher = fetcher or HttpFetcher()
         self.sources = {}
         if Path(sources_path).exists():
@@ -485,7 +599,13 @@ class NewsProvider:
                             json.loads(Path(sources_path).read_text(encoding="utf-8")).items()
                             if isinstance(v, dict)}
         self.website_lookup = website_lookup
+        self.extra = tuple(extra)
+        self.name_lookup = name_lookup
+        self.yahoo = yahoo
+        self.sec_client = sec_client
         self.last_report: dict = {}
+
+    # --- сайт компании ---
 
     def _listing(self, url: str) -> tuple[list[dict], str, str]:
         """Материалы с адреса: лента или страница. Если на странице есть RSS — читаем ленту."""
@@ -552,18 +672,12 @@ class NewsProvider:
                 return items, used, kind
         raise ValueError("на сайте компании не найден раздел новостей: укажите news_url в sources.json")
 
-    def facts(self, ticker: str, as_of: date) -> dict:
-        report = {"url": None, "method": None, "kind": None, "items": [], "found": 0,
-                  "skipped_undated": 0, "skipped_future": 0, "errors": []}
-        self.last_report = report
+    def _site_items(self, ticker: str, as_of: date, report: dict) -> list[dict]:
         items, url, kind = self._discover(ticker, report)
         report.update(url=url, kind=kind, found=len(items))
         oldest = as_of - timedelta(days=LOOKBACK_DAYS)
-
         dated = [i for i in items if i["date"] is not None]
-        undated = [i for i in items if i["date"] is None]
-        # без даты в списке — пробуем узнать дату на странице материала, пока хватает лимита
-        for item in undated[:4]:
+        for item in [i for i in items if i["date"] is None][:4]:   # дата только на странице материала
             try:
                 art = read_article(self.fetcher.get(item["url"]), item["url"])
             except (OSError, RuntimeError, PermissionError, ValueError) as exc:
@@ -574,21 +688,106 @@ class NewsProvider:
                 dated.append(item)
         report["skipped_undated"] = len(items) - len(dated)
         report["skipped_future"] = sum(1 for i in dated if i["date"] > as_of)
-
         usable = sorted((i for i in dated if oldest <= i["date"] <= as_of),
                         key=lambda i: i["date"], reverse=True)[:MAX_ITEMS]
-        facts = {}
-        for n, item in enumerate(usable, start=1):
-            text = item.get("text") or item.get("summary") or ""
+        for item in usable:
             if not item.get("text"):
                 try:
-                    text = read_article(self.fetcher.get(item["url"]), item["url"])["text"] or text
+                    item["text"] = read_article(self.fetcher.get(item["url"]), item["url"])["text"]
                 except (OSError, RuntimeError, PermissionError, ValueError) as exc:
                     report["errors"].append(f"{item['url']}: {exc}")
+                    item["text"] = item.get("summary", "")
+            item["source"] = "сайт компании"
+        return usable
+
+    # --- сторонние источники ---
+
+    def company_name(self, ticker: str) -> str:
+        conf = self.sources.get(ticker.upper(), {})
+        name = conf.get("name") or (self.name_lookup(ticker) if self.name_lookup else None) or ""
+        return clean_company_name(name) or ticker.split(".")[0].upper()
+
+    def _extra_items(self, key: str, ticker: str, name: str, as_of: date) -> list[dict]:
+        if key == "yahoo":
+            return items_from_yahoo(self.yahoo(ticker))
+        if key == "google":
+            canada = ticker.upper().endswith((".TO", ".V", ".CN", ".NE"))
+            hl, gl, ceid = ("en-CA", "CA", "CA:en") if canada else ("en-US", "US", "US:en")
+            q = urllib.parse.quote(f'"{name}" stock')
+            url = f"https://news.google.com/rss/search?q={q}&hl={hl}&gl={gl}&ceid={ceid}"
+            return items_from_google(parse_feed(self.fetcher.get(url)))
+        if key == "gdelt":
+            start = (as_of - timedelta(days=EXTRA_LOOKBACK_DAYS)).strftime("%Y%m%d000000")
+            end = as_of.strftime("%Y%m%d235959")
+            q = urllib.parse.quote(f'"{name}" (stock OR shares OR earnings) sourcelang:english')
+            url = ("https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=50"
+                   f"&sort=datedesc&query={q}&startdatetime={start}&enddatetime={end}")
+            return items_from_gdelt(json.loads(self.fetcher.get(url)))
+        if key == "sec":
+            if self.sec_client is None:
+                from .fundamentals import EdgarClient
+                self.sec_client = EdgarClient()      # без ARENA_SEC_USER_AGENT — RuntimeError
+            cik = self.sec_client.cik(ticker)
+            return items_from_sec(self.sec_client.submissions(ticker), cik)
+        raise ValueError(f"неизвестный источник {key}")
+
+    # --- сборка ---
+
+    def facts(self, ticker: str, as_of: date) -> dict:
+        report = {"url": None, "method": None, "kind": None, "items": [], "found": 0,
+                  "skipped_undated": 0, "skipped_future": 0, "errors": [], "by_source": {}}
+        self.last_report = report
+        try:
+            site = self._site_items(ticker, as_of, report)
+            report["by_source"]["site"] = {"label": SOURCE_LABELS["site"], "status": "ok", "count": len(site)}
+        except Exception as exc:  # сайт недоступен: остальные источники всё равно пробуем
+            site = []
+            report["errors"].append(f"сайт компании: {exc}")
+            report["by_source"]["site"] = {"label": SOURCE_LABELS["site"], "status": "ошибка", "count": 0,
+                                           "error": str(exc)}
+
+        name = self.company_name(ticker) if self.extra else ticker
+        oldest = as_of - timedelta(days=EXTRA_LOOKBACK_DAYS)
+        extra: list[dict] = []
+        for key in self.extra:
+            entry = {"label": SOURCE_LABELS.get(key, key), "status": "ok", "count": 0}
+            try:
+                items = self._extra_items(key, ticker, name, as_of)
+                fresh = [i for i in items if i["date"] and oldest <= i["date"] <= as_of]
+                entry.update(count=len(fresh), future=sum(1 for i in items if i["date"] and i["date"] > as_of))
+                extra += fresh
+            except Exception as exc:
+                missing = "ARENA_SEC_USER_AGENT" in str(exc)
+                entry.update(status="не настроен" if missing else "ошибка", error=str(exc))
+                if not missing:
+                    report["errors"].append(f"{entry['label']}: {exc}")
+            report["by_source"][key] = entry
+
+        # сайт компании первым, затем сторонние по свежести; без дублей, с лимитами
+        chosen, seen_titles, seen_urls, per_source = [], set(), set(), {}
+        for item in site:
+            chosen.append(item)
+            seen_titles.add(_title_key(item["title"]))
+            seen_urls.add(item["url"])
+        for item in sorted(extra, key=lambda i: i["date"], reverse=True):
+            if len(chosen) >= MAX_TOTAL:
+                break
+            base = item["source"].split(" · ")[0]
+            key = _title_key(item["title"])
+            if key in seen_titles or item["url"] in seen_urls or per_source.get(base, 0) >= MAX_PER_EXTRA:
+                continue
+            per_source[base] = per_source.get(base, 0) + 1
+            seen_titles.add(key)
+            seen_urls.add(item["url"])
+            chosen.append(item)
+
+        facts = {}
+        for n, item in enumerate(chosen, start=1):
             facts[f"news_{n}"] = {"value": item["title"], "date": item["date"].isoformat(),
-                                  "url": item["url"], "text": text[:TEXT_CHARS]}
+                                  "url": item["url"], "source": item["source"],
+                                  "text": (item.get("text") or item.get("summary") or "")[:TEXT_CHARS]}
             report["items"].append({"title": item["title"], "date": item["date"].isoformat(),
-                                    "url": item["url"]})
+                                    "url": item["url"], "source": item["source"]})
         if report["errors"]:
             print(f"Предупреждение: новости {ticker}: " + "; ".join(report["errors"][:3]), file=sys.stderr)
         return facts

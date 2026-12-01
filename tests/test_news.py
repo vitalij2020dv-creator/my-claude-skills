@@ -120,7 +120,7 @@ def test_provider_discovers_feed_and_filters_by_date(tmp_path):
     fetcher = FakeFetcher({"https://www.acme.com": home, "https://www.acme.com/feed.xml": RSS,
                            "https://www.acme.com/news/dc": ARTICLE})
     provider = news.NewsProvider(fetcher, sources_path=tmp_path / "none.json",
-                                 website_lookup=lambda t: "https://www.acme.com")
+                                 website_lookup=lambda t: "https://www.acme.com", extra=())
     facts = provider.facts("ACME", date(2026, 12, 1))
     assert list(facts) == ["news_1"]
     assert facts["news_1"]["value"] == "Acme opens new data center"
@@ -137,7 +137,7 @@ def test_provider_uses_sources_json_and_reads_undated_items(tmp_path):
                            "https://www.acme.com/press/acme-undated": ARTICLE,
                            "https://www.acme.com/press/acme-wins-big-contract": ARTICLE,
                            "https://www.acme.com/press/acme-ceo": ARTICLE})
-    provider = news.NewsProvider(fetcher, sources_path=sources, website_lookup=lambda t: None)
+    provider = news.NewsProvider(fetcher, sources_path=sources, website_lookup=lambda t: None, extra=())
     facts = provider.facts("ACME", date(2026, 11, 22))
     dates = [f["date"] for f in facts.values()]
     assert dates == ["2026-11-20", "2026-11-18"]      # 25.11 позже прогноза, 18.11 узнали со страницы
@@ -213,3 +213,118 @@ def test_real_mode_pipeline_with_fake_model(tmp_path):
     assert rec["debate_rounds"] == 2 and not rec["verdict"]["blocked"]
     # 3 агента × 2 раунда × (ответ агента + проверка логики ОТК)
     assert len(client.calls) == 12
+
+
+# ---------- сторонние бесплатные источники ----------
+
+GOOGLE_RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Acme stock jumps after cloud deal - Reuters</title><link>https://news.google.com/rss/articles/abc</link>
+<pubDate>Fri, 27 Nov 2026 14:00:00 GMT</pubDate><source url="https://www.reuters.com">Reuters</source></item>
+<item><title>Acme opens new data center - MarketWatch</title><link>https://news.google.com/rss/articles/dup</link>
+<pubDate>Wed, 18 Nov 2026 09:00:00 GMT</pubDate><source url="https://www.marketwatch.com">MarketWatch</source></item>
+<item><title>Old Acme story - CNBC</title><link>https://news.google.com/rss/articles/old</link>
+<pubDate>Mon, 01 Jun 2026 09:00:00 GMT</pubDate><source url="https://www.cnbc.com">CNBC</source></item>
+</channel></rss>"""
+
+GDELT_JSON = json.dumps({"articles": [
+    {"url": "https://www.theglobeandmail.com/acme-1", "title": "Acme faces antitrust probe in Europe",
+     "seendate": "20261125T101500Z", "domain": "theglobeandmail.com", "language": "English"},
+    {"url": "https://example.org/future", "title": "Acme future article", "seendate": "20261215T000000Z"}]})
+
+YAHOO_NEW = [{"id": "1", "content": {"title": "Acme beats estimates", "pubDate": "2026-11-26T21:05:00Z",
+              "summary": "Quarterly revenue topped forecasts.", "provider": {"displayName": "Motley Fool"},
+              "canonicalUrl": {"url": "https://finance.yahoo.com/news/acme-beats"}}}]
+YAHOO_OLD = [{"title": "Acme old format headline", "publisher": "Benzinga",
+              "link": "https://finance.yahoo.com/news/old", "providerPublishTime": 1795000000}]
+
+SEC_SUBMISSIONS = {"cik": "123", "filings": {"recent": {
+    "form": ["10-Q", "8-K", "8-K"], "filingDate": ["2026-11-20", "2026-11-24", "2026-12-10"],
+    "accessionNumber": ["0000123-26-000001", "0000123-26-000002", "0000123-26-000003"],
+    "primaryDocument": ["q.htm", "ev.htm", "late.htm"], "items": ["", "2.02,9.01", "5.02"]}}}
+
+
+def test_google_news_titles_and_publishers():
+    items = news.items_from_google(news.parse_feed(GOOGLE_RSS))
+    assert items[0]["title"] == "Acme stock jumps after cloud deal"
+    assert items[0]["source"] == "Google News · Reuters"
+    assert items[0]["date"] == date(2026, 11, 27)
+
+
+def test_gdelt_and_yahoo_formats():
+    g = news.items_from_gdelt(json.loads(GDELT_JSON))
+    assert g[0]["date"] == date(2026, 11, 25) and g[0]["source"] == "GDELT · theglobeandmail.com"
+    y = news.items_from_yahoo(YAHOO_NEW + YAHOO_OLD)
+    assert y[0]["date"] == date(2026, 11, 26) and y[0]["source"] == "Yahoo Finance · Motley Fool"
+    assert y[1]["title"] == "Acme old format headline" and y[1]["date"] is not None
+
+
+def test_sec_8k_events_are_described():
+    items = news.items_from_sec(SEC_SUBMISSIONS, "123")
+    assert [i["title"] for i in items] == ["Форма 8-K: результаты деятельности (отчётность)",
+                                           "Форма 8-K: изменения в руководстве или совете директоров"]
+    assert items[0]["url"].endswith("/123/000012326000002/ev.htm")
+
+
+def test_company_name_cleanup():
+    assert news.clean_company_name("Oracle Corporation") == "Oracle"
+    assert news.clean_company_name("Shopify Inc.") == "Shopify"
+
+
+class FakeSec:
+    def cik(self, ticker):
+        return "0000000123"
+
+    def submissions(self, ticker):
+        return SEC_SUBMISSIONS
+
+
+def test_all_sources_merged_company_site_first(tmp_path):
+    sources = tmp_path / "sources.json"
+    sources.write_text(json.dumps({"ACME": {"news_url": "https://www.acme.com/press/", "name": "Acme"}}),
+                       encoding="utf-8")
+    pages = {"https://www.acme.com/press/": BLOCK_DATES,
+             "https://www.acme.com/press/acme-undated": ARTICLE,
+             "https://www.acme.com/press/acme-wins-big-contract": ARTICLE,
+             "https://www.acme.com/press/acme-ceo": ARTICLE}
+    google_url = ("https://news.google.com/rss/search?q=%22Acme%22%20stock&hl=en-US&gl=US&ceid=US:en")
+    pages[google_url] = GOOGLE_RSS
+
+    class Fetcher(FakeFetcher):
+        def get(self, url):
+            if url.startswith("https://api.gdeltproject.org/"):
+                return GDELT_JSON
+            return super().get(url)
+
+    provider = news.NewsProvider(Fetcher(pages), sources_path=sources, website_lookup=lambda t: None,
+                                 yahoo=lambda t: YAHOO_NEW, sec_client=FakeSec(), name_lookup=None)
+    facts = provider.facts("ACME", date(2026, 11, 30))
+    sources_seen = [f["source"].split(" · ")[0] for f in facts.values()]
+    assert sources_seen[0] == "сайт компании"                       # сайт компании первым
+    assert {"Google News", "GDELT", "Yahoo Finance", "SEC 8-K"} <= set(sources_seen)
+    titles = [f["value"] for f in facts.values()]
+    assert "Old Acme story" not in titles                             # старше 30 дней
+    assert "Acme future article" not in titles                        # позже даты прогноза
+    by = provider.last_report["by_source"]
+    assert by["site"]["status"] == "ok" and by["gdelt"]["future"] == 1
+    assert len(facts) <= news.MAX_TOTAL
+
+
+def test_one_source_failing_does_not_break_others(tmp_path):
+    def broken_yahoo(ticker):
+        raise OSError("Yahoo недоступен")
+
+    provider = news.NewsProvider(FakeFetcher({}), sources_path=tmp_path / "none.json",
+                                 website_lookup=lambda t: None, extra=("yahoo", "sec"),
+                                 yahoo=broken_yahoo, sec_client=FakeSec(), name_lookup=None)
+    facts = provider.facts("ACME", date(2026, 11, 30))
+    by = provider.last_report["by_source"]
+    assert by["site"]["status"] == "ошибка" and by["yahoo"]["status"] == "ошибка"
+    assert by["sec"]["status"] == "ok" and len(facts) == 1          # SEC отработал
+
+
+def test_sec_without_contact_is_marked_not_configured(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARENA_SEC_USER_AGENT", raising=False)
+    provider = news.NewsProvider(FakeFetcher({}), sources_path=tmp_path / "none.json",
+                                 website_lookup=lambda t: None, extra=("sec",), name_lookup=None)
+    provider.facts("ACME", date(2026, 11, 30))
+    assert provider.last_report["by_source"]["sec"]["status"] == "не настроен"
