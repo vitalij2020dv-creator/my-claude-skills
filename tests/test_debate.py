@@ -37,9 +37,9 @@ def test_critical_violation_in_round2_blocks_verdict(tmp_path, monkeypatch):
     real = fc.run_agent_once
 
     def fake(agent, ticker, as_of, horizon, facts, history, client, dry_run,
-             feedback=None, debate=None):
+             feedback=None, debate=None, reference=None):
         out = real(agent, ticker, as_of, horizon, facts, history, client, dry_run,
-                   feedback, debate)
+                   feedback, debate, reference)
         if debate is not None and agent.name == "technical":   # выдуманный факт в споре
             out["cited"] = [{"name": "ghost_news", "date": as_of.isoformat()}]
             out["reasoning"] = "Сошлюсь на новость, которой нет."

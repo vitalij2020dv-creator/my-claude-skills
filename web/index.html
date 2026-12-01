@@ -127,6 +127,10 @@
   svg { width: 100%; height: auto; display: block; }
   svg text { fill: var(--muted); font: 11px var(--mono); }
   svg text.lbl { fill: var(--text); font-family: system-ui, sans-serif; }
+  details.reads { margin-top: 8px; font-size: 12.5px; }
+  details.reads summary { cursor: pointer; color: var(--muted); }
+  details.reads ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+  details.reads a { color: var(--accent); overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -143,6 +147,7 @@
     <label class="f">Дата прогноза <input type="date" id="date" required></label>
     <div class="toggles">
       <label><input type="checkbox" id="dry" checked> без вызова модели (бесплатно, проверка)</label>
+      <label><input type="checkbox" id="news" checked> новости с сайта компании</label>
       <label><input type="checkbox" id="fund"> данные SEC</label>
     </div>
     <button class="go" id="run" type="submit">Открыть заседание</button>
@@ -278,6 +283,24 @@ function changeTags(before, after) {
   return tags;
 }
 
+/* что агент «Новости» прочитал на сайте компании (данные нашего загрузчика, не модели) */
+function newsReads(rec) {
+  const src = rec.news_source;
+  if (!src) return null;
+  const safe = u => /^https?:\/\//i.test(u || "");
+  const items = (src.items || []).map(it => h("li", {}, h("span", { class: "mono muted" }, it.date + "  "),
+    safe(it.url) ? h("a", { href: it.url, target: "_blank", rel: "noopener noreferrer" }, it.title) : it.title));
+  const extra = [];
+  if (src.skipped_future) extra.push(`позже даты прогноза: ${src.skipped_future}`);
+  if (src.skipped_undated) extra.push(`без даты: ${src.skipped_undated}`);
+  return h("details", { class: "reads" },
+    h("summary", {}, `Прочитано на сайте компании: ${items.length}` + (extra.length ? ` (отброшено — ${extra.join(", ")})` : "")),
+    src.url && safe(src.url) ? h("div", { class: "muted" }, "Источник: ", h("a", { href: src.url, target: "_blank", rel: "noopener noreferrer" }, src.url),
+      src.kind ? ` · ${src.kind}` : "") : null,
+    items.length ? h("ul", {}, items) : null,
+    (src.errors || []).length ? h("div", { class: "muted" }, "Проблемы: " + src.errors.slice(0, 3).join("; ")) : null);
+}
+
 /* ---------- лента заседания ---------- */
 function round1Of(rec, r) {
   if (r.round1 && "reasoning" in r.round1) return r.round1;
@@ -302,8 +325,11 @@ function transcript(rec) {
   for (const name of names) {
     const r = rec.agents[name], r1 = round1Of(rec, r);
     if (r.status === "нет данных") {
-      items.push(msg("absent", agentWho(name, "не участвует"),
-        h("p", { class: "past" }, "Нет данных: источник для этой группы пока не подключён.")));
+      const why = name === "news" && rec.news_source ?
+        "На сайте компании не нашлось материалов с датой за последние месяцы до даты прогноза." :
+        "Нет данных: источник для этой группы пока не подключён.";
+      items.push(msg("absent", agentWho(name, "не участвует"), h("p", { class: "past" }, why),
+        name === "news" ? newsReads(rec) : null));
       continue;
     }
     items.push(msg("agent", agentWho(name, "раунд 1"),
@@ -312,7 +338,8 @@ function transcript(rec) {
       r1.reasoning === null ? h("p", { class: "past" }, "(текст первого раунда в этой записи не сохранён)") :
         (r1.reasoning ? h("p", {}, r1.reasoning) : null),
       r1.past_effect ? h("p", { class: "past" }, "Как было в прошлом: " + r1.past_effect) : null,
-      facts(r1.cited)));
+      facts(r1.cited),
+      name === "news" ? newsReads(rec) : null));
     if (r1.violations && r1.violations.length) {
       items.push(qcMsg(r1.violations, r1.included ?
         (r1.attempts > 1 ? `Агент исправил ответ со ${r1.attempts}-й попытки и допущен.` : "Замечание учтено, агент допущен.") :
@@ -538,7 +565,7 @@ $("#form").addEventListener("submit", async ev => {
   setStatus(dry ? "> считаю…" : "> заседание идёт…");
   try {
     const rec = await api("/api/forecast", { ticker: $("#ticker").value, date: $("#date").value,
-      dry_run: dry, fundamentals: $("#fund").checked });
+      dry_run: dry, fundamentals: $("#fund").checked, news: $("#news").checked });
     renderSession(rec, true);
     setStatus("> готово");
   } catch (e) {

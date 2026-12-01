@@ -92,9 +92,13 @@ def do_forecast(app: App, body: dict) -> dict:
     if body.get("fundamentals"):
         from .fundamentals import EdgarClient
         fundamentals = EdgarClient()
+    news = None
+    if body.get("news"):
+        from .news import NewsProvider
+        news = NewsProvider()
     client = None if dry_run else _make_client()
     return fc.run_forecast(ticker, target, make_source(app.prices), app.journal,
-                           client=client, dry_run=dry_run, fundamentals=fundamentals)
+                           client=client, dry_run=dry_run, fundamentals=fundamentals, news=news)
 
 
 def make_handler(app: App):

@@ -20,7 +20,12 @@ class Agent:
 
 
 def load_agent(name: str) -> Agent:
+    """Инструкция агента + общие правила (agents/common.md). Версия считается по обоим текстам,
+    поэтому правка общих правил тоже даёт новую версию."""
     prompt = (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
+    common = PROMPTS_DIR / "common.md"
+    if common.exists():
+        prompt += "\n\n" + common.read_text(encoding="utf-8")
     version = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
     return Agent(name=name, prompt=prompt, version=version)
 
@@ -48,7 +53,8 @@ def _call_model(client, system: str, content: dict, feedback: list | None = None
 
 def run_agent_once(agent: Agent, ticker: str, as_of: date, horizon: int, facts: dict,
                    own_history: dict, client, dry_run: bool,
-                   feedback: list | None = None, debate: dict | None = None) -> dict:
+                   feedback: list | None = None, debate: dict | None = None,
+                   reference: dict | None = None) -> dict:
     """Один вызов агента. Возвращает разобранный ответ (ещё без проверки ОТК).
 
     debate=None — первый раунд. Иначе — второй раунд спора: передаём позиции других агентов.
@@ -65,6 +71,7 @@ def run_agent_once(agent: Agent, ticker: str, as_of: date, horizon: int, facts: 
         "target_horizon_days": horizon,
         "agent": agent.name,
         "role": AGENTS[agent.name],
+        "reference": reference or {},
         "facts": facts,
         "own_history": own_history,
     }
