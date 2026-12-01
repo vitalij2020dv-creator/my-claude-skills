@@ -15,6 +15,7 @@
 import hashlib
 import math
 import statistics
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
@@ -78,10 +79,17 @@ def index_facts(label: str, bars, as_of: date) -> dict:
     return facts
 
 
-def build_context(bars, as_of: date, source, start: date) -> dict:
+def build_context(bars, as_of: date, source, start: date, ticker: str = "",
+                  fundamentals=None) -> dict:
     """Факты по группам агентов. Группы без источника остаются пустыми (нет данных)."""
     context = {group: {} for group in AGENTS}
     context["technical"] = technical_facts(bars, as_of)
+    if fundamentals is not None:
+        try:
+            context["fundamental"] = fundamentals.facts(ticker, as_of)
+        except Exception as exc:  # сеть, неизвестный тикер: группа остаётся без данных, но видно почему
+            print(f"Предупреждение: фундаментальные данные {ticker} недоступны: {exc}",
+                  file=sys.stderr)
     sector = {}
     for index, label in INDEXES.items():
         index_bars = source.bars(index, start, as_of)
@@ -230,7 +238,7 @@ def _needs_review(ticker: str, target: date, verdict: dict) -> bool:
 
 
 def run_forecast(ticker: str, target: date, source, journal: Journal, client=None,
-                 dry_run: bool = False, debate: bool = True) -> dict:
+                 dry_run: bool = False, debate: bool = True, fundamentals=None) -> dict:
     ticker = ticker.upper()
     if target.weekday() >= 5:
         raise ValueError(f"{target} — выходной день")
@@ -250,7 +258,7 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
     close = bars[-1].close
     base_low, base_high = corridor(close, sigma, horizon)
     baseline = (base_low, base_high)
-    context = build_context(bars, as_of, source, start)
+    context = build_context(bars, as_of, source, start, ticker, fundamentals)
     records = journal.records()
     histories = {name: _own_history(records, name) for name in AGENTS}
 

@@ -17,6 +17,13 @@ from .data import make_source
 from .journal import Journal
 
 
+def _fundamentals(name: str | None):
+    if name == "sec":
+        from .fundamentals import EdgarClient
+        return EdgarClient()
+    return None
+
+
 def _client(dry_run: bool):
     if dry_run:
         return None
@@ -54,7 +61,8 @@ def cmd_forecast(args) -> int:
     source = make_source(args.prices)
     target = date.fromisoformat(args.date)
     rec = fc.run_forecast(args.ticker, target, source, journal,
-                          client=_client(args.dry_run), dry_run=args.dry_run)
+                          client=_client(args.dry_run), dry_run=args.dry_run,
+                          fundamentals=_fundamentals(args.fundamentals))
     _print_forecast(rec)
     return 0
 
@@ -122,6 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("date", help="целевая дата YYYY-MM-DD")
     f.add_argument("--dry-run", action="store_true", help="без вызова модели")
     f.add_argument("--prices", default="yahoo", help="yahoo или csv:/папка")
+    f.add_argument("--fundamentals", choices=["sec"], help="источник фундаментальных данных (США)")
     f.set_defaults(func=cmd_forecast)
 
     s = sub.add_parser("score", help="сверить прогнозы с фактом")
