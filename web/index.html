@@ -294,9 +294,14 @@ function newsReads(rec) {
     safe(it.url) ? h("a", { href: it.url, target: "_blank", rel: "noopener noreferrer" }, it.title) : it.title,
     it.source ? h("span", { class: "muted" }, "  · " + it.source) : null));
   const status = Object.values(src.by_source || {}).map(b => h("span", { class: "chip",
-    title: b.error || "", style: `color:${b.status === "ok" ? (b.count ? "var(--up)" : "var(--muted)") :
-      b.status === "не настроен" ? "var(--muted)" : "var(--down)"}` },
-    b.status === "ok" ? `${b.label}: ${b.count}` : `${b.label}: ${b.status}`));
+    title: b.error || b.note || "", style: `color:${b.status === "ok" ? (b.count ? "var(--up)" : "var(--muted)") :
+      ["не настроен", "не применимо"].includes(b.status) ? "var(--muted)" : "var(--down)"}` },
+    b.status !== "ok" ? `${b.label}: ${b.status}` :
+      (b.used != null && b.used !== b.count ? `${b.label}: ${b.used} из ${b.count}` : `${b.label}: ${b.count}`)));
+  // почему у источника 0: ничего не пришло или всё отсеялось
+  const zeros = Object.values(src.by_source || {}).filter(b => b.status === "ok" && !b.count).map(b =>
+    `${b.label} — ` + (b.note || (b.received != null ? `получено ${b.received}` +
+      (b.future ? `, позже даты прогноза ${b.future}` : "") + ", за последние 30 дней 0" : "пусто")));
   const extra = [];
   if (src.skipped_future) extra.push(`позже даты прогноза: ${src.skipped_future}`);
   if (src.skipped_undated) extra.push(`без даты: ${src.skipped_undated}`);
@@ -306,6 +311,7 @@ function newsReads(rec) {
     src.url && safe(src.url) ? h("div", { class: "muted" }, "Сайт компании: ", h("a", { href: src.url, target: "_blank", rel: "noopener noreferrer" }, src.url),
       src.kind ? ` · ${src.kind}` : "") : null,
     items.length ? h("ul", {}, items) : null,
+    zeros.length ? h("div", { class: "muted" }, "Без материалов: " + zeros.join("; ")) : null,
     (src.errors || []).length ? h("div", { class: "muted" }, "Проблемы: " + src.errors.slice(0, 3).join("; ")) : null);
 }
 

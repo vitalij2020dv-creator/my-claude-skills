@@ -487,8 +487,9 @@ SOURCE_LABELS = {"site": "сайт компании", "sec": "SEC 8-K", "yahoo":
                  "google": "Google News", "gdelt": "GDELT", "rbc": "РБК", "seekingalpha": "Seeking Alpha",
                  "bing": "Bing News", "yahoo_rss": "Yahoo Finance RSS", "nasdaq": "Nasdaq",
                  "business_rss": "деловые ленты"}
-EXTRA_SOURCES = ("sec", "yahoo", "yahoo_rss", "nasdaq", "seekingalpha", "google", "bing", "gdelt",
-                 "business_rss", "rbc")
+# Google News и Yahoo RSS не включены: их robots.txt запрещает автоматическое чтение этих лент
+# (проверено на живом запуске). Код оставлен для явного включения, если правила изменятся.
+EXTRA_SOURCES = ("sec", "yahoo", "nasdaq", "seekingalpha", "bing", "gdelt", "business_rss", "rbc")
 YAHOO_RSS = "https://feeds.finance.yahoo.com/rss/2.0/headline?s={symbol}&region={region}&lang=en-{region}"
 NASDAQ_RSS = "https://www.nasdaq.com/feed/rssoutbound?symbol={symbol}"
 # Общие деловые ленты: берём только материалы, где упомянута компания
@@ -651,6 +652,13 @@ def filter_by_names(feed_items: list[dict], names: list[str], source: str) -> li
     return out
 
 
+def mentions(item: dict, names: list[str]) -> bool:
+    """Упомянута ли компания отдельным словом в заголовке или описании."""
+    haystack = f"{item['title']} {item.get('summary', '')}"
+    return any(re.search(r"(?<![0-9A-Za-zА-Яа-яЁё])" + re.escape(n) + r"(?![0-9A-Za-zА-Яа-яЁё])", haystack, re.I)
+               for n in names if n and len(n) >= 3)
+
+
 def items_from_rbc_rss(feed_items: list[dict], names: list[str]) -> list[dict]:
     """Общая лента РБК: оставляем только материалы, где упомянута компания."""
     return filter_by_names(feed_items, names, "РБК · лента")
@@ -802,6 +810,16 @@ class NewsProvider:
         name = conf.get("name") or (self.name_lookup(ticker) if self.name_lookup else None) or ""
         return clean_company_name(name) or ticker.split(".")[0].upper()
 
+    def _get_with_retry(self, url: str) -> str:
+        """GDELT разрешает примерно один запрос в 5 секунд: на 429 ждём и пробуем ещё раз."""
+        try:
+            return self.fetcher.get(url)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429:
+                raise
+            time.sleep(6)
+            return self.fetcher.get(url)
+
     def _extra_items(self, key: str, ticker: str, name: str, as_of: date) -> list[dict]:
         if key == "yahoo":
             return items_from_yahoo(self.yahoo(ticker))
@@ -817,7 +835,7 @@ class NewsProvider:
             q = urllib.parse.quote(f'"{name}" (stock OR shares OR earnings) sourcelang:english')
             url = ("https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=50"
                    f"&sort=datedesc&query={q}&startdatetime={start}&enddatetime={end}")
-            return items_from_gdelt(json.loads(self.fetcher.get(url)))
+            return items_from_gdelt(json.loads(self._get_with_retry(url)))
         if key == "yahoo_rss":
             canada = ticker.upper().endswith((".TO", ".V", ".CN", ".NE"))
             url = YAHOO_RSS.format(symbol=urllib.parse.quote(ticker), region="CA" if canada else "US")
@@ -825,16 +843,23 @@ class NewsProvider:
         if key == "nasdaq":
             if "." in ticker:
                 raise NotApplicable("лента Nasdaq — только для бумаг США")
-            return items_from_feed(parse_feed(self.fetcher.get(NASDAQ_RSS.format(symbol=ticker))), "Nasdaq")
+            items = items_from_feed(parse_feed(self.fetcher.get(NASDAQ_RSS.format(symbol=ticker))), "Nasdaq")
+            relevant = [i for i in items if mentions(i, [name, ticker])]   # в ленте бывают общие новости рынка
+            self._diag[key] = f"получено {len(items)}, не про компанию отброшено {len(items) - len(relevant)}"
+            return relevant
         if key == "business_rss":
             conf = self.sources.get(ticker.upper(), {})
             names = [name, conf.get("name_ru")]
-            found, failed = [], []
+            found, failed, scanned = [], [], 0
             for label, url in BUSINESS_FEEDS.items():
                 try:
-                    found += filter_by_names(parse_feed(self.fetcher.get(url)), names, label)
+                    feed = parse_feed(self.fetcher.get(url))
+                    scanned += len(feed)
+                    found += filter_by_names(feed, names, label)
                 except Exception as exc:  # одна лента не ответила — читаем остальные
                     failed.append(f"{label}: {exc}")
+            self._diag[key] = (f"ответили {len(BUSINESS_FEEDS) - len(failed)} из {len(BUSINESS_FEEDS)}, "
+                               f"просмотрено {scanned}, про компанию {len(found)}")
             if failed:
                 self.last_report.setdefault("errors", []).extend(failed[:3])
             if len(failed) == len(BUSINESS_FEEDS):
@@ -854,13 +879,19 @@ class NewsProvider:
             url = RBC_SEARCH.format(q=urllib.parse.quote(name_ru), start=start, end=as_of.strftime("%d.%m.%Y"))
             try:
                 found = items_from_rbc_search(json.loads(self.fetcher.get(url)))
+                search = f"поиск: {len(found)}"
             except (OSError, RuntimeError, PermissionError, ValueError) as exc:
                 found = []
+                search = "поиск: ошибка"
                 self.last_report.setdefault("errors", []).append(f"РБК поиск: {exc}")
             if found:
+                self._diag[key] = search
                 return found
             names = [name_ru, name, ticker.split(".")[0].upper()]
-            return items_from_rbc_rss(parse_feed(self.fetcher.get(RBC_RSS)), names)
+            feed = parse_feed(self.fetcher.get(RBC_RSS))
+            found = items_from_rbc_rss(feed, names)
+            self._diag[key] = f"{search}; общая лента: просмотрено {len(feed)}, про компанию {len(found)}"
+            return found
         if key == "sec":
             if self.sec_client is None:
                 from .fundamentals import EdgarClient
@@ -875,9 +906,11 @@ class NewsProvider:
         report = {"url": None, "method": None, "kind": None, "items": [], "found": 0,
                   "skipped_undated": 0, "skipped_future": 0, "errors": [], "by_source": {}}
         self.last_report = report
+        self._diag = {}
         try:
             site = self._site_items(ticker, as_of, report)
-            report["by_source"]["site"] = {"label": SOURCE_LABELS["site"], "status": "ok", "count": len(site)}
+            report["by_source"]["site"] = {"label": SOURCE_LABELS["site"], "status": "ok", "count": len(site),
+                                           "used": len(site)}
         except Exception as exc:  # сайт недоступен: остальные источники всё равно пробуем
             site = []
             report["errors"].append(f"сайт компании: {exc}")
@@ -892,7 +925,12 @@ class NewsProvider:
             try:
                 items = self._extra_items(key, ticker, name, as_of)
                 fresh = [i for i in items if i["date"] and oldest <= i["date"] <= as_of]
-                entry.update(count=len(fresh), future=sum(1 for i in items if i["date"] and i["date"] > as_of))
+                for i in fresh:
+                    i["_key"] = key
+                entry.update(count=len(fresh), received=len(items), used=0,
+                             future=sum(1 for i in items if i["date"] and i["date"] > as_of))
+                if self._diag.get(key):
+                    entry["note"] = self._diag[key]
                 extra += fresh
             except NotApplicable as exc:
                 entry.update(status="не применимо", error=str(exc))
@@ -920,6 +958,7 @@ class NewsProvider:
             seen_titles.add(key)
             seen_urls.add(item["url"])
             chosen.append(item)
+            report["by_source"][item["_key"]]["used"] += 1
 
         facts = {}
         for n, item in enumerate(chosen, start=1):

@@ -296,6 +296,7 @@ def test_all_sources_merged_company_site_first(tmp_path):
             return super().get(url)
 
     provider = news.NewsProvider(Fetcher(pages), sources_path=sources, website_lookup=lambda t: None,
+                                 extra=("sec", "yahoo", "google", "gdelt"),
                                  yahoo=lambda t: YAHOO_NEW, sec_client=FakeSec(), name_lookup=None)
     facts = provider.facts("ACME", date(2026, 11, 30))
     sources_seen = [f["source"].split(" · ")[0] for f in facts.values()]
@@ -407,3 +408,48 @@ def test_bing_news_unwraps_redirect_links():
     items = news.items_from_bing(news.parse_feed(BING_RSS))
     assert items[0]["url"] == "https://www.cnbc.com/2026/11/28/oracle.html"
     assert items[0]["source"] == "Bing News · CNBC" and items[0]["date"] == date(2026, 11, 28)
+
+
+
+# ---------- по итогам живого запуска ----------
+
+NASDAQ_RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>IWF, NFLX, ORCL, ANET: ETF Inflow Alert</title><link>https://www.nasdaq.com/a1</link>
+<pubDate>Fri, 27 Nov 2026 12:00:00 GMT</pubDate></item>
+<item><title>Stock Indices Finish Off Their Lows as Dip Buyers Step In</title><link>https://www.nasdaq.com/a2</link>
+<pubDate>Fri, 27 Nov 2026 13:00:00 GMT</pubDate></item>
+<item><title>Oracle beats on cloud</title><link>https://www.nasdaq.com/a3</link>
+<pubDate>Fri, 27 Nov 2026 14:00:00 GMT</pubDate></item></channel></rss>"""
+
+
+def test_defaults_skip_sources_forbidden_by_robots():
+    assert "google" not in news.EXTRA_SOURCES and "yahoo_rss" not in news.EXTRA_SOURCES
+
+
+def test_nasdaq_drops_general_market_news_and_reports_counts(tmp_path):
+    fetcher = FakeFetcher({"https://www.nasdaq.com/feed/rssoutbound?symbol=ORCL": NASDAQ_RSS})
+    provider = news.NewsProvider(fetcher, sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("nasdaq",), name_lookup=lambda t: "Oracle Corporation")
+    facts = provider.facts("ORCL", date(2026, 11, 30))
+    assert sorted(f["value"] for f in facts.values()) == ["IWF, NFLX, ORCL, ANET: ETF Inflow Alert",
+                                                          "Oracle beats on cloud"]
+    entry = provider.last_report["by_source"]["nasdaq"]
+    assert entry["received"] == 2 and entry["used"] == 2 and "отброшено 1" in entry["note"]
+
+
+def test_gdelt_retries_once_after_429(tmp_path, monkeypatch):
+    import urllib.error
+    monkeypatch.setattr(news.time, "sleep", lambda s: None)
+    calls = []
+
+    class Fetcher(FakeFetcher):
+        def get(self, url):
+            calls.append(url)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", None, None)
+            return GDELT_JSON
+
+    provider = news.NewsProvider(Fetcher({}), sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("gdelt",), name_lookup=lambda t: "Acme")
+    facts = provider.facts("ACME", date(2026, 11, 30))
+    assert len(calls) == 2 and [f["source"] for f in facts.values()] == ["GDELT · theglobeandmail.com"]
