@@ -80,7 +80,7 @@ def index_facts(label: str, bars, as_of: date) -> dict:
 
 
 def build_context(bars, as_of: date, source, start: date, ticker: str = "",
-                  fundamentals=None, news=None) -> dict:
+                  fundamentals=None, news=None, macro=None) -> dict:
     """Факты по группам агентов. Группы без источника остаются пустыми (нет данных)."""
     context = {group: {} for group in AGENTS}
     context["technical"] = technical_facts(bars, as_of)
@@ -90,6 +90,11 @@ def build_context(bars, as_of: date, source, start: date, ticker: str = "",
         except Exception as exc:  # сеть, неизвестный тикер: группа остаётся без данных, но видно почему
             print(f"Предупреждение: фундаментальные данные {ticker} недоступны: {exc}",
                   file=sys.stderr)
+    if macro is not None:
+        try:
+            context["macro"] = macro.facts(as_of, source, start)
+        except Exception as exc:
+            print(f"Предупреждение: макроданные недоступны: {exc}", file=sys.stderr)
     if news is not None:
         try:
             context["news"] = news.facts(ticker, as_of)
@@ -268,7 +273,7 @@ def _needs_review(ticker: str, target: date, verdict: dict) -> bool:
 
 def run_forecast(ticker: str, target: date, source, journal: Journal, client=None,
                  dry_run: bool = False, debate: bool = True, fundamentals=None,
-                 news=None) -> dict:
+                 news=None, macro=None) -> dict:
     ticker = ticker.upper()
     if target.weekday() >= 5:
         raise ValueError(f"{target} — выходной день")
@@ -290,7 +295,7 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
         raise ValueError(f"в данных {ticker} пустые значения цены или волатильности")
     base_low, base_high = corridor(close, sigma, horizon)
     baseline = (base_low, base_high)
-    context = build_context(bars, as_of, source, start, ticker, fundamentals, news)
+    context = build_context(bars, as_of, source, start, ticker, fundamentals, news, macro)
     records = journal.records()
     histories = {name: _own_history(records, name) for name in AGENTS}
 
@@ -318,6 +323,7 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
         "verdict": verdict,
         "dry_run": dry_run,
         "news_source": getattr(news, "last_report", None) if news is not None else None,
+        "macro_source": getattr(macro, "last_report", None) if macro is not None else None,
         "needs_review": _needs_review(ticker, target, verdict),
         "outcome": None,
     }

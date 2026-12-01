@@ -32,6 +32,13 @@ def _news(name: str | None):
     return None
 
 
+def _macro(enabled: bool):
+    if enabled:
+        from .macro import MacroProvider
+        return MacroProvider()
+    return None
+
+
 def _client(dry_run: bool):
     if dry_run:
         return None
@@ -71,7 +78,7 @@ def cmd_forecast(args) -> int:
     rec = fc.run_forecast(args.ticker, target, source, journal,
                           client=_client(args.dry_run), dry_run=args.dry_run,
                           fundamentals=_fundamentals(args.fundamentals),
-                          news=_news(args.news))
+                          news=_news(args.news), macro=_macro(args.macro))
     _print_forecast(rec)
     return 0
 
@@ -146,6 +153,8 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--dry-run", action="store_true", help="без вызова модели")
     f.add_argument("--prices", default="yahoo", help="yahoo или csv:/папка")
     f.add_argument("--fundamentals", choices=["sec"], help="источник фундаментальных данных (США)")
+    f.add_argument("--macro", action="store_true",
+                   help="сырьё, ставки и валюты (Yahoo) + срез Trading Economics (ARENA_TE_KEY)")
     f.add_argument("--news", choices=["site"], help="новости с сайта компании (адрес: sources.json или сайт из Yahoo)")
     f.set_defaults(func=cmd_forecast)
 

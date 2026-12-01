@@ -371,3 +371,39 @@ def test_rbc_falls_back_to_rss_when_search_fails(tmp_path):
     facts = provider.facts("ORCL", date(2026, 11, 30))
     assert [f["source"] for f in facts.values()] == ["РБК · лента"]
     assert provider.last_report["by_source"]["rbc"]["status"] == "ok"
+
+
+# ---------- Seeking Alpha ----------
+
+SA_RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>ORCL</title>
+<item><title>Oracle: AI backlog supports upside</title><link>https://seekingalpha.com/article/1-oracle-ai</link>
+<pubDate>Sun, 29 Nov 2026 13:00:00 -0500</pubDate></item>
+<item><title>Oracle future news</title><link>https://seekingalpha.com/news/2</link>
+<pubDate>Tue, 08 Dec 2026 13:00:00 -0500</pubDate></item></channel></rss>"""
+
+
+def test_seeking_alpha_feed_and_symbols(tmp_path):
+    assert news.seeking_alpha_symbol("ORCL") == "ORCL"
+    assert news.seeking_alpha_symbol("SHOP.TO") == "SHOP:CA"
+    fetcher = FakeFetcher({"https://seekingalpha.com/api/sa/combined/ORCL.xml": SA_RSS})
+    provider = news.NewsProvider(fetcher, sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("seekingalpha",), name_lookup=None)
+    facts = provider.facts("ORCL", date(2026, 11, 30))
+    assert [f["value"] for f in facts.values()] == ["Oracle: AI backlog supports upside"]
+    assert facts["news_1"]["source"] == "Seeking Alpha"
+    assert provider.last_report["by_source"]["seekingalpha"]["future"] == 1
+
+
+# ---------- Bing News ----------
+
+BING_RSS = """<?xml version="1.0" encoding="utf-8"?><rss xmlns:News="https://www.bing.com/news/search?q=x&amp;format=rss" version="2.0"><channel>
+<item><title>Oracle shares climb on cloud demand</title>
+<link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;aid=&amp;tid=1&amp;url=https%3a%2f%2fwww.cnbc.com%2f2026%2f11%2f28%2foracle.html&amp;c=1</link>
+<description>Oracle stock rose after...</description><pubDate>Sat, 28 Nov 2026 15:00:00 GMT</pubDate>
+<News:Source>CNBC</News:Source></item></channel></rss>"""
+
+
+def test_bing_news_unwraps_redirect_links():
+    items = news.items_from_bing(news.parse_feed(BING_RSS))
+    assert items[0]["url"] == "https://www.cnbc.com/2026/11/28/oracle.html"
+    assert items[0]["source"] == "Bing News · CNBC" and items[0]["date"] == date(2026, 11, 28)

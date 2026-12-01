@@ -96,9 +96,14 @@ def do_forecast(app: App, body: dict) -> dict:
     if body.get("news"):
         from .news import NewsProvider
         news = NewsProvider()
+    macro = None
+    if body.get("macro"):
+        from .macro import MacroProvider
+        macro = MacroProvider()
     client = None if dry_run else _make_client()
     return fc.run_forecast(ticker, target, make_source(app.prices), app.journal,
-                           client=client, dry_run=dry_run, fundamentals=fundamentals, news=news)
+                           client=client, dry_run=dry_run, fundamentals=fundamentals, news=news,
+                           macro=macro)
 
 
 def make_handler(app: App):
@@ -138,6 +143,7 @@ def make_handler(app: App):
                     "agents": AGENTS, "threshold": ACCURACY_THRESHOLD, "model": MODEL,
                     "has_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
                     "sec_ready": bool(os.environ.get("ARENA_SEC_USER_AGENT")),
+                    "te_key": bool(os.environ.get("ARENA_TE_KEY")),
                     "prices": app.prices})
             if url.path == "/api/report":
                 return self._json(200, report_data(app.journal.records(ticker)))

@@ -484,8 +484,11 @@ def _is_feed(text: str) -> bool:
 # ---------- сторонние бесплатные источники ----------
 
 SOURCE_LABELS = {"site": "сайт компании", "sec": "SEC 8-K", "yahoo": "Yahoo Finance",
-                 "google": "Google News", "gdelt": "GDELT", "rbc": "РБК"}
-EXTRA_SOURCES = ("sec", "yahoo", "google", "gdelt", "rbc")
+                 "google": "Google News", "gdelt": "GDELT", "rbc": "РБК", "seekingalpha": "Seeking Alpha",
+                 "bing": "Bing News"}
+EXTRA_SOURCES = ("sec", "yahoo", "seekingalpha", "google", "bing", "gdelt", "rbc")
+BING_RSS = "https://www.bing.com/news/search?q={q}&format=rss&setlang=en&cc={cc}"
+SEEKING_ALPHA_RSS = "https://seekingalpha.com/api/sa/combined/{symbol}.xml"
 RBC_SEARCH = "https://www.rbc.ru/search/ajax/?project=rbcnews&query={q}&dateFrom={start}&dateTo={end}"
 RBC_RSS = "https://rssexport.rbc.ru/rbcnews/news/30/full.rss"
 SEC_ITEMS = {
@@ -567,6 +570,31 @@ def items_from_gdelt(data: dict) -> list[dict]:
             out.append({"title": a["title"].strip(), "url": a["url"], "date": when, "summary": "",
                         "source": "GDELT" + (f" · {a['domain']}" if a.get("domain") else "")})
     return out
+
+
+def seeking_alpha_symbol(ticker: str) -> str:
+    """ORCL -> ORCL; SHOP.TO -> SHOP:CA (обозначение канадских бумаг на Seeking Alpha)."""
+    base, _, suffix = ticker.upper().partition(".")
+    return f"{base}:CA" if suffix in ("TO", "V", "CN", "NE") else base
+
+
+def items_from_bing(feed_items: list[dict]) -> list[dict]:
+    """Bing отдаёт ссылки через свой переход (apiclick.aspx?...&url=...): достаём настоящий адрес."""
+    out = []
+    for i in feed_items:
+        url = i["url"]
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        if "apiclick" in url and query.get("url"):
+            url = query["url"][0]
+        publisher = i.get("publisher", "")
+        out.append({"title": i["title"], "url": url, "date": i["date"], "summary": i.get("summary", "")[:400],
+                    "source": "Bing News" + (f" · {publisher}" if publisher else "")})
+    return out
+
+
+def items_from_seeking_alpha(feed_items: list[dict]) -> list[dict]:
+    return [{"title": i["title"], "url": i["url"], "date": i["date"], "summary": i.get("summary", "")[:400],
+             "source": "Seeking Alpha"} for i in feed_items]
 
 
 def items_from_rbc_search(data: dict) -> list[dict]:
@@ -761,6 +789,13 @@ class NewsProvider:
             url = ("https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=50"
                    f"&sort=datedesc&query={q}&startdatetime={start}&enddatetime={end}")
             return items_from_gdelt(json.loads(self.fetcher.get(url)))
+        if key == "bing":
+            canada = ticker.upper().endswith((".TO", ".V", ".CN", ".NE"))
+            url = BING_RSS.format(q=urllib.parse.quote(f'"{name}" stock'), cc="ca" if canada else "us")
+            return items_from_bing(parse_feed(self.fetcher.get(url)))
+        if key == "seekingalpha":
+            url = SEEKING_ALPHA_RSS.format(symbol=urllib.parse.quote(seeking_alpha_symbol(ticker), safe=":"))
+            return items_from_seeking_alpha(parse_feed(self.fetcher.get(url)))
         if key == "rbc":
             conf = self.sources.get(ticker.upper(), {})
             name_ru = conf.get("name_ru") or name
