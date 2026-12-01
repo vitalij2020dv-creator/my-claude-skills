@@ -44,3 +44,15 @@ def test_forecast_survives_nan_row_at_the_end(tmp_path):
     assert rec["as_of"] == last.isoformat()
     assert rec["baseline"]["low"] == rec["baseline"]["low"]   # не NaN
     assert rec["agents"]["technical"]["included"] is True
+
+
+def test_unfinished_session_bar_is_dropped_until_close():
+    from datetime import datetime, timezone
+    from arena.data import Bar, drop_unfinished
+    bars = [Bar(date(2026, 11, 27), 1, 1, 1, 107.13, 1), Bar(date(2026, 11, 30), 1, 1, 1, 104.0, 1)]
+    during = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)      # 12:00 по Нью-Йорку, торги идут
+    after = datetime(2026, 11, 30, 21, 30, tzinfo=timezone.utc)      # 16:30 по Нью-Йорку, торги закрыты
+    assert [b.day for b in drop_unfinished(bars, during)] == [date(2026, 11, 27)]
+    assert len(drop_unfinished(bars, after)) == 2
+    next_day = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+    assert len(drop_unfinished(bars, next_day)) == 2                 # вчерашний бар закрыт

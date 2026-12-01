@@ -9,7 +9,7 @@ import csv
 import math
 import sys
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -21,6 +21,29 @@ class Bar:
     low: float
     close: float
     volume: float
+
+
+def _exchange_tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("America/New_York")   # NYSE, NASDAQ и TSX закрываются в 16:00 по Нью-Йорку
+    except Exception:
+        return timezone(timedelta(hours=-5))
+
+
+EXCHANGE_TZ = _exchange_tz()
+SESSION_DONE = (16, 15)   # закрытие 16:00 + 15 минут на окончательные цены
+
+
+def drop_unfinished(bars: list, now: datetime | None = None) -> list:
+    """Убирает бар текущего дня, пока торги не закрылись: его «закрытие» — это текущая цена,
+    а не цена закрытия. Иначе прогноз на завтра во время торгов опирался бы на незаконченный день."""
+    now = (now or datetime.now(timezone.utc)).astimezone(EXCHANGE_TZ)
+    if bars and bars[-1].day == now.date() and (now.hour, now.minute) < SESSION_DONE:
+        print(f"Предупреждение: торги {now.date()} ещё идут — незакрытый бар дня не используется",
+              file=sys.stderr)
+        return bars[:-1]
+    return bars
 
 
 def _finite(*values: float) -> bool:
@@ -66,7 +89,7 @@ class YahooPriceSource(PriceSource):
             end=(end + timedelta(days=1)).isoformat(),
             auto_adjust=False,
         )
-        return bars_from_frame(frame, ticker)
+        return drop_unfinished(bars_from_frame(frame, ticker))
 
 
 def bars_from_frame(frame, ticker: str = "") -> list[Bar]:
