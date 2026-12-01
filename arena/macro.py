@@ -29,6 +29,18 @@ YAHOO_SERIES = {
     "PL=F": ("platinum", "платина"),
     "ZW=F": ("wheat", "пшеница"),
     "ZC=F": ("corn", "кукуруза"),
+    "PA=F": ("palladium", "палладий"),
+    "ALI=F": ("aluminum", "алюминий"),
+    "HO=F": ("heating_oil", "мазут / дизель"),
+    "RB=F": ("gasoline", "бензин"),
+    "ZS=F": ("soybeans", "соя"),
+    "KC=F": ("coffee", "кофе"),
+    "SB=F": ("sugar", "сахар"),
+    "CC=F": ("cocoa", "какао"),
+    "CT=F": ("cotton", "хлопок"),
+    "LIT": ("lithium_etf", "литий (ETF Global X Lithium, косвенный ориентир)"),
+    "URA": ("uranium_etf", "уран (ETF Global X Uranium, косвенный ориентир)"),
+    "SLX": ("steel_etf", "сталь (ETF VanEck Steel, косвенный ориентир)"),
     "^TNX": ("us10y_yield", "доходность 10-летних облигаций США, %"),
     "DX-Y.NYB": ("dollar_index", "индекс доллара"),
     "CAD=X": ("usd_cad", "курс USD/CAD"),
@@ -152,8 +164,10 @@ def fetch_te_news(key: str | None = None) -> list:
 
 
 class MacroProvider:
-    def __init__(self, use_te: bool = True, te_fetch=fetch_te, te_news_fetch=fetch_te_news):
-        self.use_te = use_te
+    def __init__(self, use_te: bool | None = None, te_fetch=fetch_te, te_news_fetch=fetch_te_news):
+        """Trading Economics — только с ключом ARENA_TE_KEY: гостевой доступ к API закрыт
+        (HTTP 410 на живом запуске)."""
+        self.use_te = bool(os.environ.get("ARENA_TE_KEY")) if use_te is None else use_te
         self.te_fetch = te_fetch
         self.te_news_fetch = te_news_fetch
         self.last_report: dict = {}
@@ -161,7 +175,7 @@ class MacroProvider:
     def facts(self, as_of: date, source, start: date, cutoff: date | None = None) -> dict:
         """Ряды и срезы до границы знаний cutoff (день перед целевой датой)."""
         as_of = cutoff or as_of
-        report = {"yahoo_series": 0, "te_status": "выключен", "te_items": 0, "te_skipped_future": 0,
+        report = {"yahoo_series": 0, "te_status": "нужен ключ ARENA_TE_KEY", "te_items": 0, "te_skipped_future": 0,
                   "te_skipped_stale": 0, "te_news": 0, "errors": []}
         self.last_report = report
         facts = yahoo_macro_facts(source, start, as_of, report)

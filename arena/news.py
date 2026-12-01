@@ -510,7 +510,6 @@ class RateLimited(Exception):
     """Источник ограничил частоту запросов (HTTP 429)."""
 BING_RSS = "https://www.bing.com/news/search?q={q}&format=rss&setlang=en&cc={cc}"
 SEEKING_ALPHA_RSS = "https://seekingalpha.com/api/sa/combined/{symbol}.xml"
-RBC_SEARCH = "https://www.rbc.ru/search/ajax/?project=rbcnews&query={q}&dateFrom={start}&dateTo={end}"
 RBC_RSS = "https://rssexport.rbc.ru/rbcnews/news/30/full.rss"
 RBC_RSS_LONG = "https://rssexport.rbc.ru/rbcnews/news/100/full.rss"   # если отдаётся — больше материалов
 SEC_ITEMS = {
@@ -617,29 +616,6 @@ def items_from_bing(feed_items: list[dict]) -> list[dict]:
 def items_from_seeking_alpha(feed_items: list[dict]) -> list[dict]:
     return [{"title": i["title"], "url": i["url"], "date": i["date"], "summary": i.get("summary", "")[:400],
              "source": "Seeking Alpha"} for i in feed_items]
-
-
-def items_from_rbc_search(data: dict) -> list[dict]:
-    """Ответ поиска РБК. Формат проверен не вживую, поэтому разбор терпим к названиям полей."""
-    raw = data.get("items") or data.get("data") or data.get("results") or []
-    out = []
-    for a in raw if isinstance(raw, list) else []:
-        title = str(a.get("title") or a.get("name") or "").strip()
-        url = str(a.get("fronturl") or a.get("url") or a.get("link") or "")
-        when = None
-        for key in ("publish_date_t", "publish_date", "date", "published"):
-            value = a.get(key)
-            if isinstance(value, (int, float)) and value > 1e9:
-                when = datetime.fromtimestamp(value, timezone.utc).date()
-            elif value:
-                when = parse_date(str(value))
-            if when:
-                break
-        summary = re.sub(r"<[^>]+>", " ", str(a.get("anons") or a.get("body") or a.get("text") or ""))
-        if title and url.startswith("http"):
-            out.append({"title": title, "url": url, "date": when, "summary": re.sub(r"\s+", " ", summary).strip(),
-                        "source": "РБК" + (f" · {a['category']}" if a.get("category") else "")})
-    return out
 
 
 def filter_by_names(feed_items: list[dict], names: list[str], source: str) -> list[dict]:
@@ -882,27 +858,16 @@ class NewsProvider:
             url = SEEKING_ALPHA_RSS.format(symbol=urllib.parse.quote(seeking_alpha_symbol(ticker), safe=":"))
             return items_from_seeking_alpha(parse_feed(self.fetcher.get(url)))
         if key == "rbc":
+            # поиск РБК не используем: его robots.txt запрещает автоматические запросы (живой запуск)
             conf = self.sources.get(ticker.upper(), {})
             name_ru = conf.get("name_ru") or name
-            start = (as_of - timedelta(days=EXTRA_LOOKBACK_DAYS)).strftime("%d.%m.%Y")
-            url = RBC_SEARCH.format(q=urllib.parse.quote(name_ru), start=start, end=as_of.strftime("%d.%m.%Y"))
-            try:
-                found = items_from_rbc_search(json.loads(self.fetcher.get(url)))
-                search = f"поиск: {len(found)}"
-            except (OSError, RuntimeError, PermissionError, ValueError) as exc:
-                found = []
-                search = f"поиск: ошибка ({str(exc)[:120]})"
-                self.last_report.setdefault("errors", []).append(f"РБК поиск: {exc}")
-            if found:
-                self._diag[key] = search
-                return found
             names = [name_ru, name, ticker.split(".")[0].upper()]
             try:
                 feed = parse_feed(self.fetcher.get(RBC_RSS_LONG))
             except (OSError, RuntimeError, PermissionError, ValueError, ET.ParseError):
                 feed = parse_feed(self.fetcher.get(RBC_RSS))
             found = items_from_rbc_rss(feed, names)
-            self._diag[key] = f"{search}; общая лента: просмотрено {len(feed)}, про компанию {len(found)}"
+            self._diag[key] = f"общая лента: просмотрено {len(feed)}, про компанию {len(found)}"
             return found
         if key == "sec":
             if self.sec_client is None:

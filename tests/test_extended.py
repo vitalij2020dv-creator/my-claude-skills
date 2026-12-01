@@ -128,7 +128,7 @@ def test_insiders_counted_only_before_forecast_date():
 def test_canadian_ticker_skips_finra():
     bars = _bars([100.0] * 30)
     provider = trading.TradingProvider(fetch=lambda u: FINRA_FILE, ticker_factory=lambda t: FakeTicker(),
-                                       today=lambda: date(2000, 1, 1))
+                                       today=lambda: date(2000, 1, 1), use_finra=True)
     provider.facts("SHOP.TO", bars[-1].day, bars)
     assert provider.last_report["by_source"]["finra"]["status"] == "не применимо"
 
@@ -222,6 +222,26 @@ def test_finra_unreachable_is_an_error_not_empty_success():
 
     bars = _bars([100.0] * 30)
     provider = trading.TradingProvider(fetch=fetch, ticker_factory=lambda t: FakeTicker(),
-                                       today=lambda: date(2000, 1, 1))
+                                       today=lambda: date(2000, 1, 1), use_finra=True)
     provider.facts("ORCL", bars[-1].day, bars)
     assert provider.last_report["by_source"]["finra"]["status"] == "ошибка"
+
+
+
+def test_finra_off_by_default_and_short_interest_from_yahoo():
+    import datetime as dt
+
+    class Ticker(FakeTicker):
+        info = {"sector": "Technology", "dateShortInterest": dt.datetime(2026, 11, 14, 12).timestamp(),
+                "shortPercentOfFloat": 0.021, "shortRatio": 1.8, "sharesShort": 33e6, "sharesShortPriorMonth": 30e6}
+
+    calls = []
+    bars = _bars([100.0] * 30)
+    provider = trading.TradingProvider(fetch=lambda u: calls.append(u), ticker_factory=lambda t: Ticker(),
+                                       today=lambda: date(2000, 1, 1))
+    facts = provider.facts("ORCL", bars[-1].day, bars, cutoff=date(2026, 11, 29))
+    assert not calls and "finra" not in provider.last_report["by_source"]       # FINRA не трогаем
+    assert facts["short_percent_float"]["value"] == 0.021 and facts["short_percent_float"]["date"] == "2026-11-14"
+    assert abs(facts["short_interest_change_month"]["value"] - 0.1) < 1e-9
+    # отчёт позже границы знаний не берём
+    assert trading.short_interest_facts(Ticker(), date(2026, 11, 10)) == {}

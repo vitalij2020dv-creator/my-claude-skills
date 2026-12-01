@@ -333,11 +333,6 @@ def test_sec_without_contact_is_marked_not_configured(tmp_path, monkeypatch):
 
 # ---------- РБК ----------
 
-RBC_SEARCH_JSON = json.dumps({"items": [
-    {"title": "Oracle отчиталась о росте облачной выручки", "fronturl": "https://www.rbc.ru/business/27/11/2026/abc",
-     "publish_date_t": 1795800000, "anons": "<p>Выручка облачного бизнеса выросла.</p>", "category": "Бизнес"},
-    {"title": "Без ссылки", "fronturl": ""}]})
-
 RBC_RSS_XML = """<?xml version="1.0" encoding="utf-8"?><rss xmlns:yandex="http://news.yandex.ru" version="2.0"><channel>
 <item><title>Акции Oracle выросли после сделки с OpenAI</title><link>https://www.rbc.ru/finances/28/11/2026/x1</link>
 <pubDate>Sat, 28 Nov 2026 10:00:00 +0300</pubDate><yandex:full-text>Полный текст про Oracle и облака.</yandex:full-text></item>
@@ -348,19 +343,13 @@ RBC_RSS_XML = """<?xml version="1.0" encoding="utf-8"?><rss xmlns:yandex="http:/
 </channel></rss>"""
 
 
-def test_rbc_search_format():
-    items = news.items_from_rbc_search(json.loads(RBC_SEARCH_JSON))
-    assert len(items) == 1 and items[0]["source"] == "РБК · Бизнес"
-    assert items[0]["summary"] == "Выручка облачного бизнеса выросла." and items[0]["date"] is not None
-
-
 def test_rbc_rss_filters_by_company_name_and_reads_full_text():
     items = news.items_from_rbc_rss(news.parse_feed(RBC_RSS_XML), ["Oracle", "ORCL"])
     assert [i["title"] for i in items] == ["Акции Oracle выросли после сделки с OpenAI"]   # «Oracular» не считается
     assert items[0]["summary"] == "Полный текст про Oracle и облака."
 
 
-def test_rbc_falls_back_to_rss_when_search_fails(tmp_path):
+def test_rbc_feed_items_reach_the_agent(tmp_path):
     class Fetcher(FakeFetcher):
         def get(self, url):
             if "rbc.ru/search" in url:
@@ -506,11 +495,12 @@ def test_gdelt_double_429_is_marked_as_rate_limit(tmp_path, monkeypatch):
     assert provider.last_report["by_source"]["gdelt"]["status"] == "лимит"
 
 
-def test_rbc_note_explains_search_failure(tmp_path):
+def test_rbc_uses_only_feed_and_explains_counts(tmp_path):
+    seen = []
+
     class Fetcher(FakeFetcher):
         def get(self, url):
-            if "rbc.ru/search" in url:
-                raise OSError("HTTP 404 Not Found")
+            seen.append(url)
             if url == news.RBC_RSS_LONG:
                 raise OSError("нет такой ленты")
             return RBC_RSS_XML if url == news.RBC_RSS else super().get(url)
@@ -518,5 +508,5 @@ def test_rbc_note_explains_search_failure(tmp_path):
     provider = news.NewsProvider(Fetcher({}), sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
                                  extra=("rbc",), name_lookup=lambda t: "Oracle")
     provider.facts("ORCL", date(2026, 11, 30))
-    note = provider.last_report["by_source"]["rbc"]["note"]
-    assert "HTTP 404 Not Found" in note and "просмотрено 3" in note
+    assert not any("rbc.ru/search" in u for u in seen)          # поиск запрещён robots.txt — не трогаем
+    assert provider.last_report["by_source"]["rbc"]["note"] == "общая лента: просмотрено 3, про компанию 1"

@@ -228,10 +228,11 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || ("ошибка " + r.status));
   return data;
 }
-function nextWeekday() {
+const localISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function nextWeekday() {   // по местному времени: toISOString дал бы дату UTC и вечером в Канаде — завтрашний день
   const d = new Date();
   do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
-  return d.toISOString().slice(0, 10);
+  return localISO(d);
 }
 function verdictColor(label) {
   if (label === "бычий") return "var(--up)";
@@ -473,6 +474,9 @@ function side(rec) {
   const notes = [];
   if (rec.dry_run) notes.push(h("div", { class: "notice", style: "--c:var(--accent)" }, "Тестовый режим: для настоящего прогноза снимите «без вызова модели»."));
   if (rec.needs_review) notes.push(h("div", { class: "notice", style: "--c:var(--warn)" }, "Прогноз нужно проверить человеку."));
+  if (rec.cutoff && rec.cutoff < localISO(new Date(Date.now() - 864e5)))
+    notes.push(h("div", { class: "notice", style: "--c:var(--muted)" },
+      `Прогноз на прошедшую дату: учтены только сведения по ${rec.cutoff}. Свежие новости и срезы «сейчас» не используются, чтобы не заглядывать в будущее.`));
   const comp = Object.entries(rec.agents).map(([n, r]) => {
     const st = r.included ? ["в решении", "var(--up)"] : r.status === "нет данных" ? ["нет данных", "var(--dim)"] : ["отстранён", "var(--down)"];
     return h("tr", {}, h("td", {}, h("span", { class: "dot", style: `--c:${colorOf(n)}` }), meta(n).ru),

@@ -21,6 +21,7 @@ FINRA_URL = "https://cdn.finra.org/equity/regsho/daily/CNMSshvol{day}.txt"
 FINRA_DAYS = 5
 INSIDER_DAYS = 90
 LABELS = {"volume": "объёмы (из котировок)", "finra": "FINRA: короткие продажи",
+          "short_interest": "короткие позиции (Yahoo)",
           "options": "опционы (Yahoo)", "insiders": "сделки инсайдеров (Yahoo)"}
 
 
@@ -177,8 +178,35 @@ def insider_facts(tk, as_of: date) -> dict:
     }
 
 
+def short_interest_facts(tk, cutoff: date) -> dict:
+    """Короткие позиции из Yahoo (данные биржевого отчёта раз в две недели) с датой отчёта.
+    Без даты отчёта факты не берём: нельзя доказать, что они были известны до прогноза."""
+    info = getattr(tk, "info", None) or {}
+    stamp = info.get("dateShortInterest")
+    if not isinstance(stamp, (int, float)):
+        return {}
+    day = datetime.fromtimestamp(stamp).date()
+    if day > cutoff:
+        return {}
+    facts = {}
+    if number(info.get("shortPercentOfFloat")) is not None:
+        facts["short_percent_float"] = _fact(number(info["shortPercentOfFloat"]), day,
+                                             "доля акций в коротких позициях от свободного обращения")
+    if number(info.get("shortRatio")) is not None:
+        facts["short_ratio_days"] = _fact(number(info["shortRatio"]), day,
+                                          "дней на покрытие коротких позиций при среднем объёме")
+    now, prior = number(info.get("sharesShort")), number(info.get("sharesShortPriorMonth"))
+    if now and prior:
+        facts["short_interest_change_month"] = _fact(now / prior - 1, day,
+                                                     "изменение коротких позиций за месяц")
+    return facts
+
+
 class TradingProvider:
-    def __init__(self, fetch=None, ticker_factory=yahoo_ticker, today=date.today):
+    def __init__(self, fetch=None, ticker_factory=yahoo_ticker, today=date.today, use_finra: bool = False):
+        """use_finra выключен по умолчанию: robots.txt cdn.finra.org запрещает автоматическое
+        чтение файлов (проверено на живом запуске)."""
+        self.use_finra = use_finra
         if fetch is None:
             from .news import HttpFetcher
             fetcher = HttpFetcher(max_requests=20, delay=0.2)
@@ -197,7 +225,9 @@ class TradingProvider:
         facts = volume_facts(bars)
         by["volume"] = {"label": LABELS["volume"], "status": "ok", "count": len(facts)}
 
-        if is_us(ticker):
+        if not self.use_finra:
+            pass
+        elif is_us(ticker):
             try:
                 found = finra_facts(self.fetch, ticker, cutoff, report["errors"])
                 facts.update(found)
@@ -229,6 +259,15 @@ class TradingProvider:
                 by["options"] = {"label": LABELS["options"], "status": "ошибка", "count": 0, "error": str(exc)}
 
         if tk is not None:
+            try:
+                found = short_interest_facts(tk, cutoff)
+                facts.update(found)
+                by["short_interest"] = {"label": LABELS["short_interest"], "status": "ok", "count": len(found)}
+                if not found:
+                    by["short_interest"]["note"] = "нет даты отчёта или отчёт позже границы знаний"
+            except Exception as exc:
+                by["short_interest"] = {"label": LABELS["short_interest"], "status": "ошибка", "count": 0,
+                                        "error": str(exc)}
             try:
                 found = insider_facts(tk, cutoff)
                 facts.update(found)

@@ -74,7 +74,20 @@ def test_macro_agent_takes_part_and_te_failure_is_reported(tmp_path):
     def broken():
         raise OSError("403 guest access")
 
-    provider = macro.MacroProvider(te_fetch=broken, te_news_fetch=lambda: TE_NEWS)
+    provider = macro.MacroProvider(use_te=True, te_fetch=broken, te_news_fetch=lambda: TE_NEWS)
     rec = fc.run_forecast("ABC", target, source, Journal(tmp_path / "d"), dry_run=True, macro=provider)
     assert rec["agents"]["macro"]["included"] is True
     assert rec["macro_source"]["te_status"] == "ошибка" and rec["macro_source"]["yahoo_series"] == 4
+
+
+
+def test_te_not_called_without_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARENA_TE_KEY", raising=False)
+    source, target, last = _setup(tmp_path)
+
+    def must_not_call():
+        raise AssertionError("TE вызван без ключа")
+
+    provider = macro.MacroProvider(te_fetch=must_not_call, te_news_fetch=must_not_call)
+    facts = provider.facts(last, source, date(2025, 10, 1))
+    assert provider.last_report["te_status"].startswith("нужен ключ") and facts
