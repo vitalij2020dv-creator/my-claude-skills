@@ -6,6 +6,8 @@
 """
 
 import csv
+import math
+import sys
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -19,6 +21,10 @@ class Bar:
     low: float
     close: float
     volume: float
+
+
+def _finite(*values: float) -> bool:
+    return all(math.isfinite(v) for v in values)
 
 
 class PriceSource:
@@ -43,9 +49,9 @@ class CsvPriceSource(PriceSource):
             for row in csv.DictReader(fh):
                 day = date.fromisoformat(row["date"])
                 if start <= day <= end:
-                    out.append(Bar(day, float(row["open"]), float(row["high"]),
-                                   float(row["low"]), float(row["close"]),
-                                   float(row["volume"])))
+                    values = [float(row[k]) for k in ("open", "high", "low", "close", "volume")]
+                    if _finite(*values):  # пустые значения пропускаем
+                        out.append(Bar(day, *values))
         return sorted(out, key=lambda b: b.day)
 
 
@@ -60,11 +66,23 @@ class YahooPriceSource(PriceSource):
             end=(end + timedelta(days=1)).isoformat(),
             auto_adjust=False,
         )
-        out = []
-        for index, row in frame.iterrows():
-            out.append(Bar(index.date(), float(row["Open"]), float(row["High"]),
-                           float(row["Low"]), float(row["Close"]), float(row["Volume"])))
-        return out
+        return bars_from_frame(frame, ticker)
+
+
+def bars_from_frame(frame, ticker: str = "") -> list[Bar]:
+    """Бары из таблицы yfinance. Строки с пустыми значениями (например, день, торги которого
+    ещё не закрыты) пропускаются, иначе NaN портит все расчёты."""
+    out, skipped = [], 0
+    for index, row in frame.iterrows():
+        values = [float(row[k]) for k in ("Open", "High", "Low", "Close", "Volume")]
+        if _finite(*values):
+            out.append(Bar(index.date(), *values))
+        else:
+            skipped += 1
+    if skipped:
+        print(f"Предупреждение: {ticker or 'тикер'}: пропущено баров с пустыми значениями: {skipped}",
+              file=sys.stderr)
+    return out
 
 
 def make_source(spec: str) -> PriceSource:

@@ -256,6 +256,8 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
         raise ValueError(f"не удалось оценить волатильность {ticker}")
 
     close = bars[-1].close
+    if not (math.isfinite(close) and math.isfinite(sigma)):
+        raise ValueError(f"в данных {ticker} пустые значения цены или волатильности")
     base_low, base_high = corridor(close, sigma, horizon)
     baseline = (base_low, base_high)
     context = build_context(bars, as_of, source, start, ticker, fundamentals)
