@@ -291,7 +291,9 @@ function newsReads(rec) {
   const src = rec.news_source;
   if (!src) return null;
   const safe = u => /^https?:\/\//i.test(u || "");
-  const items = (src.items || []).map(it => h("li", {}, h("span", { class: "mono muted" }, it.date + "  "),
+  const items = (src.items || []).map(it => h("li", {}, h("span", { class: "mono muted",
+      title: it.published ? `опубликовано ${it.published}; известно рынку до сессии после ${it.date}` : "" },
+      (it.published || it.date) + "  "),
     safe(it.url) ? h("a", { href: it.url, target: "_blank", rel: "noopener noreferrer" }, it.title) : it.title,
     it.source ? h("span", { class: "muted" }, "  · " + it.source) : null));
   const status = Object.values(src.by_source || {}).map(b => h("span", { class: "chip",
@@ -303,7 +305,8 @@ function newsReads(rec) {
   // почему у источника 0: ничего не пришло или всё отсеялось
   const zeros = Object.values(src.by_source || {}).filter(b => b.status === "ok" && !b.count).map(b =>
     `${b.label} — ` + (b.note || (b.received != null ? `получено ${b.received}` +
-      (b.future ? `, позже даты прогноза ${b.future}` : "") + ", за последние 30 дней 0" : "пусто")));
+      (b.future ? `, позже границы знаний ${b.future}` + (b.future_range ? ` (${b.future_range})` : "") : "") +
+      ", за последние 30 дней 0" : "пусто")));
   const extra = [];
   if (src.skipped_future) extra.push(`позже даты прогноза: ${src.skipped_future}`);
   if (src.skipped_undated) extra.push(`без даты: ${src.skipped_undated}`);

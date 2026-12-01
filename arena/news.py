@@ -103,6 +103,50 @@ def parse_date(text: str) -> date | None:
         return None
 
 
+def _ny_tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("America/New_York")   # у Торонто тот же часовой пояс
+    except Exception:  # нет базы часовых поясов: приблизительно, зимнее время
+        return timezone(timedelta(hours=-5))
+
+
+EXCHANGE_TZ = _ny_tz()
+MARKET_OPEN = (9, 30)
+
+
+def parse_datetime(text: str) -> datetime | None:
+    """Момент публикации с часовым поясом (RFC 822, ISO 8601, GDELT 20261129T134500Z) или None."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    m = re.match(r"^(20\d{6})T(\d{6})Z$", text)
+    if m:
+        return datetime.strptime(m[1] + m[2], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+    try:
+        dt = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return dt if dt.tzinfo is not None else None
+
+
+def knowledge_date(item: dict) -> date | None:
+    """С какого дня материал был известен рынку, по времени биржи (Нью-Йорк).
+    Вышедшее до открытия торгов (9:30) в день D было известно до сессии D, поэтому считается днём D−1.
+    Если времени нет — используем дату как есть."""
+    published = item.get("published")
+    if published is None:
+        return item.get("date")
+    local = published.astimezone(EXCHANGE_TZ)
+    day = local.date()
+    if (local.hour, local.minute) < MARKET_OPEN:
+        day -= timedelta(days=1)
+    return day
+
+
 def date_from_url(url: str) -> date | None:
     path = urllib.parse.urlparse(url).path
     m = re.search(r"/(20\d\d)/(\d\d)/(\d\d)(?:/|$)", path)
@@ -356,10 +400,11 @@ def parse_feed(xml_text: str) -> list[dict]:
         link = ""
         if "link" in fields:
             link = (fields["link"].text or fields["link"].get("href") or "").strip()
-        when = None
+        when, published = None, None
         for key in ("pubdate", "published", "updated", "date"):
             if key in fields and fields[key].text:
                 when = parse_date(fields[key].text)
+                published = parse_datetime(fields[key].text)
                 if when:
                     break
         summary = ""
@@ -371,7 +416,7 @@ def parse_feed(xml_text: str) -> list[dict]:
         publisher = (fields["source"].text or "").strip() if "source" in fields else ""
         if title and link:
             items.append({"url": link, "title": title, "date": when, "summary": summary,
-                          "publisher": publisher})
+                          "publisher": publisher, "published": published})
     return items
 
 
@@ -559,12 +604,15 @@ def items_from_yahoo(raw: list) -> list[dict]:
         title = str(c.get("title") or "").strip()
         url = ((c.get("canonicalUrl") or {}).get("url") or (c.get("clickThroughUrl") or {}).get("url")
                or c.get("link") or "")
-        when = parse_date(str(c.get("pubDate") or c.get("displayTime") or ""))
+        raw_time = str(c.get("pubDate") or c.get("displayTime") or "")
+        when, published = parse_date(raw_time), parse_datetime(raw_time)
         if when is None and isinstance(c.get("providerPublishTime"), (int, float)):
-            when = datetime.fromtimestamp(c["providerPublishTime"], timezone.utc).date()
+            published = datetime.fromtimestamp(c["providerPublishTime"], timezone.utc)
+            when = published.date()
         publisher = (c.get("provider") or {}).get("displayName") or c.get("publisher") or ""
         if title and url:
             out.append({"title": title, "url": url, "date": when, "summary": str(c.get("summary") or ""),
+                        "published": published,
                         "source": "Yahoo Finance" + (f" · {publisher}" if publisher else "")})
     return out
 
@@ -578,6 +626,7 @@ def items_from_google(feed_items: list[dict]) -> list[dict]:
         elif not publisher and " - " in title:
             title, publisher = title.rsplit(" - ", 1)
         out.append({"title": title, "url": i["url"], "date": i["date"], "summary": "",
+                    "published": i.get("published"),
                     "source": "Google News" + (f" · {publisher}" if publisher else "")})
     return out
 
@@ -589,6 +638,7 @@ def items_from_gdelt(data: dict) -> list[dict]:
         when = _valid(int(seen[:4]), int(seen[4:6]), int(seen[6:8])) if re.match(r"^20\d{6}", seen) else None
         if a.get("title") and a.get("url"):
             out.append({"title": a["title"].strip(), "url": a["url"], "date": when, "summary": "",
+                        "published": parse_datetime(seen),
                         "source": "GDELT" + (f" · {a['domain']}" if a.get("domain") else "")})
     return out
 
@@ -609,13 +659,14 @@ def items_from_bing(feed_items: list[dict]) -> list[dict]:
             url = query["url"][0]
         publisher = i.get("publisher", "")
         out.append({"title": i["title"], "url": url, "date": i["date"], "summary": i.get("summary", "")[:400],
+                    "published": i.get("published"),
                     "source": "Bing News" + (f" · {publisher}" if publisher else "")})
     return out
 
 
 def items_from_seeking_alpha(feed_items: list[dict]) -> list[dict]:
     return [{"title": i["title"], "url": i["url"], "date": i["date"], "summary": i.get("summary", "")[:400],
-             "source": "Seeking Alpha"} for i in feed_items]
+             "published": i.get("published"), "source": "Seeking Alpha"} for i in feed_items]
 
 
 def filter_by_names(feed_items: list[dict], names: list[str], source: str) -> list[dict]:
@@ -627,7 +678,8 @@ def filter_by_names(feed_items: list[dict], names: list[str], source: str) -> li
         haystack = f"{i['title']} {i.get('summary', '')}"
         if any(p.search(haystack) for p in patterns):
             out.append({"title": i["title"], "url": i["url"], "date": i["date"],
-                        "summary": i.get("summary", "")[:TEXT_CHARS], "source": source})
+                        "summary": i.get("summary", "")[:TEXT_CHARS], "source": source,
+                        "published": i.get("published")})
     return out
 
 
@@ -646,6 +698,7 @@ def items_from_rbc_rss(feed_items: list[dict], names: list[str]) -> list[dict]:
 def items_from_feed(feed_items: list[dict], source: str) -> list[dict]:
     """Лента по тикеру (Yahoo RSS, Nasdaq): всё про бумагу, фильтр не нужен."""
     return [{"title": i["title"], "url": i["url"], "date": i["date"], "summary": i.get("summary", "")[:400],
+             "published": i.get("published"),
              "source": source + (f" · {i['publisher']}" if i.get("publisher") else "")} for i in feed_items]
 
 
@@ -820,7 +873,11 @@ class NewsProvider:
             q = urllib.parse.quote(f'"{name}" (stock OR shares OR earnings) sourcelang:english')
             url = ("https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=50"
                    f"&sort=datedesc&query={q}&startdatetime={start}&enddatetime={end}")
-            return items_from_gdelt(json.loads(self._get_with_retry(url)))
+            items = items_from_gdelt(json.loads(self._get_with_retry(url)))
+            # GDELT находит слово где-то в тексте статьи, а агент видит только заголовок
+            relevant = [i for i in items if mentions(i, [name, ticker.split(".")[0]])]
+            self._diag[key] = f"получено {len(items)}, без компании в заголовке отброшено {len(items) - len(relevant)}"
+            return relevant
         if key == "yahoo_rss":
             canada = ticker.upper().endswith((".TO", ".V", ".CN", ".NE"))
             url = YAHOO_RSS.format(symbol=urllib.parse.quote(ticker), region="CA" if canada else "US")
@@ -901,11 +958,16 @@ class NewsProvider:
             entry = {"label": SOURCE_LABELS.get(key, key), "status": "ok", "count": 0}
             try:
                 items = self._extra_items(key, ticker, name, as_of)
+                for i in items:
+                    i["date"] = knowledge_date(i)
                 fresh = [i for i in items if i["date"] and oldest <= i["date"] <= as_of]
+                late = sorted(i["date"] for i in items if i["date"] and i["date"] > as_of)
                 for i in fresh:
                     i["_key"] = key
                 entry.update(count=len(fresh), received=len(items), used=0,
-                             future=sum(1 for i in items if i["date"] and i["date"] > as_of))
+                             future=len(late))
+                if late:
+                    entry["future_range"] = f"{late[0]}…{late[-1]}" if late[0] != late[-1] else str(late[0])
                 if self._diag.get(key):
                     entry["note"] = self._diag[key]
                 extra += fresh
@@ -941,11 +1003,15 @@ class NewsProvider:
 
         facts = {}
         for n, item in enumerate(chosen, start=1):
+            published = item.get("published")
+            stamp = published.astimezone(EXCHANGE_TZ).strftime("%Y-%m-%d %H:%M ET") if published else None
             facts[f"news_{n}"] = {"value": item["title"], "date": item["date"].isoformat(),
                                   "url": item["url"], "source": item["source"],
                                   "text": (item.get("text") or item.get("summary") or "")[:TEXT_CHARS]}
+            if stamp:
+                facts[f"news_{n}"]["published"] = stamp
             report["items"].append({"title": item["title"], "date": item["date"].isoformat(),
-                                    "url": item["url"], "source": item["source"]})
+                                    "url": item["url"], "source": item["source"], "published": stamp})
         if report["errors"]:
             print(f"Предупреждение: новости {ticker}: " + "; ".join(report["errors"][:3]), file=sys.stderr)
         return facts

@@ -510,3 +510,46 @@ def test_rbc_uses_only_feed_and_explains_counts(tmp_path):
     provider.facts("ORCL", date(2026, 11, 30))
     assert not any("rbc.ru/search" in u for u in seen)          # поиск запрещён robots.txt — не трогаем
     assert provider.last_report["by_source"]["rbc"]["note"] == "общая лента: просмотрено 3, про компанию 1"
+
+
+# ---------- время публикации по бирже (Нью-Йорк) ----------
+
+def test_knowledge_date_uses_exchange_time_and_market_open():
+    sunday_evening = news.parse_datetime("2026-11-30T03:00:00Z")      # вс 22:00 по Нью-Йорку
+    monday_premarket = news.parse_datetime("Mon, 30 Nov 2026 12:00:00 GMT")   # пн 07:00 ET, до открытия
+    monday_session = news.parse_datetime("Mon, 30 Nov 2026 16:00:00 GMT")     # пн 11:00 ET, торги идут
+    assert news.knowledge_date({"published": sunday_evening}) == date(2026, 11, 29)
+    assert news.knowledge_date({"published": monday_premarket}) == date(2026, 11, 29)
+    assert news.knowledge_date({"published": monday_session}) == date(2026, 11, 30)
+    assert news.knowledge_date({"date": date(2026, 11, 20)}) == date(2026, 11, 20)   # без времени
+    assert news.parse_datetime("20261129T134500Z").hour == 13
+
+
+def test_yahoo_news_from_utc_monday_counts_for_monday_session(tmp_path):
+    yahoo = [{"content": {"title": "Oracle news on Sunday evening", "pubDate": "2026-11-30T03:00:00Z",
+                          "canonicalUrl": {"url": "https://finance.yahoo.com/n1"}}},
+             {"content": {"title": "Oracle news during Monday session", "pubDate": "2026-11-30T16:00:00Z",
+                          "canonicalUrl": {"url": "https://finance.yahoo.com/n2"}}}]
+    provider = news.NewsProvider(FakeFetcher({}), sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("yahoo",), yahoo=lambda t: yahoo, name_lookup=None)
+    facts = provider.facts("ORCL", date(2026, 11, 29))           # прогноз на понедельник 30.11
+    assert [f["value"] for f in facts.values()] == ["Oracle news on Sunday evening"]
+    assert facts["news_1"]["published"] == "2026-11-29 22:00 ET"
+    entry = provider.last_report["by_source"]["yahoo"]
+    assert entry["future"] == 1 and entry["future_range"] == "2026-11-30"
+
+
+def test_gdelt_keeps_only_titles_with_company(tmp_path):
+    data = json.dumps({"articles": [
+        {"url": "https://a.com/1", "title": "Oracle shares rise on cloud deal", "seendate": "20261129T150000Z"},
+        {"url": "https://a.com/2", "title": "Warren Buffett Unwavering Conclusion", "seendate": "20261129T150000Z"}]})
+
+    class Fetcher(FakeFetcher):
+        def get(self, url):
+            return data
+
+    provider = news.NewsProvider(Fetcher({}), sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("gdelt",), name_lookup=lambda t: "Oracle Corporation")
+    facts = provider.facts("ORCL", date(2026, 11, 30))
+    assert [f["value"] for f in facts.values()] == ["Oracle shares rise on cloud deal"]
+    assert "отброшено 1" in provider.last_report["by_source"]["gdelt"]["note"]

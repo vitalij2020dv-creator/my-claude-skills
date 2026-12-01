@@ -248,8 +248,9 @@ class TradingProvider:
             by["options"] = {"label": LABELS["options"], "status": "ошибка", "count": 0}
         elif not as_of <= self.today() <= cutoff:
             by["options"] = {"label": LABELS["options"], "status": "пропущено", "count": 0,
-                             "error": "срез опционов — это «сейчас»; используется только для прогноза на "
-                                      "следующую сессию после сегодняшнего закрытия"}
+                             "error": f"срез опционов — это «сейчас» ({self.today()}); он используется, только "
+                                      f"если сделан между последней ценой ({as_of}) и границей знаний ({cutoff}), "
+                                      f"то есть до прогнозной сессии"}
         else:
             try:
                 found = options_facts(tk, bars[-1].close, self.today())
