@@ -92,27 +92,30 @@ def _safe(label: str, func):
 
 def build_context(bars, as_of: date, source, start: date, ticker: str = "",
                   fundamentals=None, news=None, macro=None, trading=None, market=None,
-                  yahoo_fundamentals=None) -> dict:
-    """Факты по группам агентов. Группы без источника остаются пустыми (нет данных)."""
+                  yahoo_fundamentals=None, cutoff: date | None = None) -> dict:
+    """Факты по группам агентов. Группы без источника остаются пустыми (нет данных).
+    as_of — последний день с ценой бумаги; cutoff — граница знаний (день перед целевой датой):
+    новости, отчёты, сделки и срезы, опубликованные до неё, были известны до прогнозной сессии."""
+    cutoff = cutoff or as_of
     context = {group: {} for group in AGENTS}
     context["technical"] = technical_facts(bars, as_of)
     # объёмы считаются из котировок всегда; внешние данные торговли — если включены
-    context["trading"] = (_safe("данные торговли", lambda: trading.facts(ticker, as_of, bars))
+    context["trading"] = (_safe("данные торговли", lambda: trading.facts(ticker, as_of, bars, cutoff))
                           if trading is not None else volume_facts(bars)) or volume_facts(bars)
     if fundamentals is not None:
         context["fundamental"].update(_safe(f"фундаментальные данные SEC {ticker}",
-                                            lambda: fundamentals.facts(ticker, as_of)))
+                                            lambda: fundamentals.facts(ticker, cutoff)))
     if yahoo_fundamentals is not None:
         context["fundamental"].update(_safe(f"отчёты и аналитики Yahoo {ticker}",
-                                            lambda: yahoo_fundamentals.facts(ticker, as_of)))
+                                            lambda: yahoo_fundamentals.facts(ticker, as_of, cutoff)))
     if macro is not None:
         try:
-            context["macro"] = macro.facts(as_of, source, start)
+            context["macro"] = macro.facts(as_of, source, start, cutoff)
         except Exception as exc:
             print(f"Предупреждение: макроданные недоступны: {exc}", file=sys.stderr)
     if news is not None:
         try:
-            context["news"] = news.facts(ticker, as_of)
+            context["news"] = news.facts(ticker, cutoff)
         except Exception as exc:  # сайт недоступен или раздел новостей не найден
             print(f"Предупреждение: новости {ticker} с сайта компании недоступны: {exc}",
                   file=sys.stderr)
@@ -151,14 +154,17 @@ def _snapshot(result: dict) -> dict:
 
 
 def _run_checked(agent_name: str, ticker, as_of, horizon, facts, history, client,
-                 dry_run, close, baseline, debate: dict | None = None) -> dict:
+                 dry_run, close, baseline, debate: dict | None = None, price_date=None) -> dict:
+    """as_of здесь — граница знаний (день перед целевой датой): по ней ОТК проверяет ссылки.
+    price_date — дата последней цены закрытия."""
     agent = load_agent(agent_name)
     if not facts:  # нет данных — модель не вызываем, нейтральных ответов нет даже в dry-run
         return {"included": False, "status": "нет данных", "score": None, "low": None,
                 "high": None, "reasoning": "", "past_effect": "", "cited": [],
                 "violations": [], "version": agent.version, "attempts": 0}
 
-    reference = {"close": round(close, 4), "as_of": as_of.isoformat(),
+    reference = {"close": round(close, 4), "price_date": (price_date or as_of).isoformat(),
+                 "knowledge_cutoff": as_of.isoformat(),
                  "baseline_low": round(baseline[0], 4), "baseline_high": round(baseline[1], 4)}
     feedback, raw, violations, attempts = None, {}, [], 0
     for attempts in range(1, MAX_AGENT_ATTEMPTS + 1):
@@ -192,7 +198,7 @@ def _run_checked(agent_name: str, ticker, as_of, horizon, facts, history, client
 
 
 def run_debate(results: dict, ticker, as_of, horizon, context, histories, client,
-               dry_run, close, baseline, pool) -> int:
+               dry_run, close, baseline, pool, price_date=None) -> int:
     """Раунд спора (Q34). Меняет results на месте. Возвращает число выполненных раундов."""
     active = [g for g, r in results.items() if r["included"]]
     for g in results:
@@ -207,7 +213,7 @@ def run_debate(results: dict, ticker, as_of, horizon, context, histories, client
         own = {**_position(results[g]), "reasoning": results[g]["reasoning"]}
         debate = {"round": 2, "own_round1": own, "others": others}
         futures[g] = pool.submit(_run_checked, g, ticker, as_of, horizon, context[g],
-                                 histories[g], client, dry_run, close, baseline, debate)
+                                 histories[g], client, dry_run, close, baseline, debate, price_date)
     for g, future in futures.items():
         second = future.result()
         round1 = results[g]["round1"]
@@ -296,6 +302,7 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
         raise ValueError(f"{target} — выходной день")
 
     start = target - timedelta(days=400)
+    cutoff = target - timedelta(days=1)   # граница знаний: всё, что известно до прогнозной сессии
     bars = source.bars(ticker, start, target - timedelta(days=1))   # Q15: ни дня позже
     if len(bars) < 30:
         raise ValueError(f"недостаточно истории по {ticker}: {len(bars)} баров")
@@ -313,25 +320,26 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
     base_low, base_high = corridor(close, sigma, horizon)
     baseline = (base_low, base_high)
     context = build_context(bars, as_of, source, start, ticker, fundamentals, news, macro,
-                            trading, market, yahoo_fundamentals)
+                            trading, market, yahoo_fundamentals, cutoff)
     records = journal.records()
     histories = {name: _own_history(records, name) for name in AGENTS}
 
     with ThreadPoolExecutor(max_workers=len(AGENTS)) as pool:
         futures = {
-            name: pool.submit(_run_checked, name, ticker, as_of, horizon, context[name],
-                              histories[name], client, dry_run, close, baseline)
+            name: pool.submit(_run_checked, name, ticker, cutoff, horizon, context[name],
+                              histories[name], client, dry_run, close, baseline, None, as_of)
             for name in AGENTS
         }
         results = {name: future.result() for name, future in futures.items()}
-        rounds = run_debate(results, ticker, as_of, horizon, context, histories, client,
-                            dry_run, close, baseline, pool) if debate else 1
+        rounds = run_debate(results, ticker, cutoff, horizon, context, histories, client,
+                            dry_run, close, baseline, pool, as_of) if debate else 1
 
     verdict = aggregate(results, close, sigma, horizon)
     record = {
         "ticker": ticker,
         "target_date": target.isoformat(),
         "as_of": as_of.isoformat(),
+        "cutoff": cutoff.isoformat(),
         "horizon": horizon,
         "close_as_of": close,
         "sigma_daily": round(sigma, 6),

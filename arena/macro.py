@@ -158,7 +158,9 @@ class MacroProvider:
         self.te_news_fetch = te_news_fetch
         self.last_report: dict = {}
 
-    def facts(self, as_of: date, source, start: date) -> dict:
+    def facts(self, as_of: date, source, start: date, cutoff: date | None = None) -> dict:
+        """Ряды и срезы до границы знаний cutoff (день перед целевой датой)."""
+        as_of = cutoff or as_of
         report = {"yahoo_series": 0, "te_status": "выключен", "te_items": 0, "te_skipped_future": 0,
                   "te_skipped_stale": 0, "te_news": 0, "errors": []}
         self.last_report = report

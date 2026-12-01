@@ -295,7 +295,8 @@ function newsReads(rec) {
     it.source ? h("span", { class: "muted" }, "  · " + it.source) : null));
   const status = Object.values(src.by_source || {}).map(b => h("span", { class: "chip",
     title: b.error || b.note || "", style: `color:${b.status === "ok" ? (b.count ? "var(--up)" : "var(--muted)") :
-      ["не настроен", "не применимо"].includes(b.status) ? "var(--muted)" : "var(--down)"}` },
+      ["не настроен", "не применимо"].includes(b.status) ? "var(--muted)" :
+      b.status === "лимит" ? "var(--warn)" : "var(--down)"}` },
     b.status !== "ok" ? `${b.label}: ${b.status}` :
       (b.used != null && b.used !== b.count ? `${b.label}: ${b.used} из ${b.count}` : `${b.label}: ${b.count}`)));
   // почему у источника 0: ничего не пришло или всё отсеялось
@@ -358,7 +359,8 @@ function transcript(rec) {
   items.push(chair(h("p", {},
     `Повестка: ${rec.ticker} на ${rec.target_date}. Последнее закрытие `, h("span", { class: "mono" }, fmt(rec.close_as_of)),
     ` (${rec.as_of}), горизонт ${rec.horizon} торг. дн. Базовый расчёт по волатильности: `,
-    h("span", { class: "mono" }, range(rec.baseline.low, rec.baseline.high)), "."),
+    h("span", { class: "mono" }, range(rec.baseline.low, rec.baseline.high)), ".",
+    rec.cutoff ? ` Учитываются сведения, опубликованные по ${rec.cutoff} включительно — до начала прогнозной сессии.` : ""),
     rec.dry_run ? h("p", { class: "past" }, "Тестовый режим: модель не вызывалась, агенты повторяют базовый расчёт.") : null));
 
   items.push(divider("Раунд 1 · первые позиции"));

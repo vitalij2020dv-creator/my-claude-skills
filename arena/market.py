@@ -106,7 +106,9 @@ class YahooFundamentals:
         self.today = today
         self.last_report: dict = {}
 
-    def facts(self, ticker: str, as_of: date) -> dict:
+    def facts(self, ticker: str, as_of: date, cutoff: date | None = None) -> dict:
+        """as_of — последний день с ценой; cutoff — граница знаний (день перед целевой датой)."""
+        cutoff = cutoff or as_of
         by, facts = {}, {}
         self.last_report = {"by_source": by, "errors": []}
         tk = self.ticker_factory(ticker)
@@ -116,7 +118,7 @@ class YahooFundamentals:
             for r in records(getattr(tk, "earnings_dates", None)):
                 day = to_date(r.get("Earnings Date") or r.get("index") or r.get("Date"))
                 reported = number(r.get("Reported EPS"))
-                if day and day <= as_of and reported is not None:
+                if day and day <= cutoff and reported is not None:
                     rows.append((day, number(r.get("EPS Estimate")), reported, number(r.get("Surprise(%)"))))
             rows.sort(reverse=True)
             if rows:
@@ -135,11 +137,11 @@ class YahooFundamentals:
             by["earnings"] = {"label": "отчёты (Yahoo)", "status": "ошибка", "count": 0, "error": str(exc)}
 
         try:   # действия аналитиков
-            oldest = as_of - timedelta(days=ANALYST_DAYS)
+            oldest = cutoff - timedelta(days=ANALYST_DAYS)
             acts = []
             for r in records(getattr(tk, "upgrades_downgrades", None)):
                 day = to_date(r.get("GradeDate") or r.get("index"))
-                if day and oldest <= day <= as_of:
+                if day and oldest <= day <= cutoff:
                     acts.append((day, r))
             acts.sort(key=lambda x: x[0], reverse=True)
             if acts:
@@ -163,12 +165,12 @@ class YahooFundamentals:
         except Exception as exc:
             by["analysts"] = {"label": "аналитики (Yahoo)", "status": "ошибка", "count": 0, "error": str(exc)}
 
-        if self.today() == as_of:   # срез «сейчас» — только для прогноза на следующую сессию
+        if as_of <= self.today() <= cutoff:   # срез «сейчас» — только если он сделан до прогнозной сессии
             try:
                 pt = getattr(tk, "analyst_price_targets", None) or {}
                 for key, label in (("mean", "средняя"), ("low", "минимальная"), ("high", "максимальная")):
                     if number(pt.get(key)):
-                        facts[f"analyst_target_{key}_now"] = _fact(number(pt[key]), as_of,
+                        facts[f"analyst_target_{key}_now"] = _fact(number(pt[key]), self.today(),
                                                                    f"{label} целевая цена аналитиков (сейчас)")
             except Exception as exc:
                 self.last_report["errors"].append(f"целевые цены: {exc}")

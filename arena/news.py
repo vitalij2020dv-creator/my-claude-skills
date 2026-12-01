@@ -495,10 +495,8 @@ NASDAQ_RSS = "https://www.nasdaq.com/feed/rssoutbound?symbol={symbol}"
 # Общие деловые ленты: берём только материалы, где упомянута компания
 BUSINESS_FEEDS = {
     "CNBC": "https://www.cnbc.com/id/10001147/device/rss/rss.html",
-    "MarketWatch": "https://feeds.marketwatch.com/marketwatch/topstories/",
     "Investing.com": "https://www.investing.com/rss/news.rss",
     "PR Newswire": "https://www.prnewswire.com/rss/news-releases-list.rss",
-    "Financial Post": "https://financialpost.com/feed",
     "The Globe and Mail": "https://www.theglobeandmail.com/arc/outboundfeeds/rss/category/business/",
     "Seeking Alpha · новости рынка": "https://seekingalpha.com/market_currents.xml",
 }
@@ -506,10 +504,15 @@ BUSINESS_FEEDS = {
 
 class NotApplicable(Exception):
     """Источник не подходит для этой бумаги (например, только для США)."""
+
+
+class RateLimited(Exception):
+    """Источник ограничил частоту запросов (HTTP 429)."""
 BING_RSS = "https://www.bing.com/news/search?q={q}&format=rss&setlang=en&cc={cc}"
 SEEKING_ALPHA_RSS = "https://seekingalpha.com/api/sa/combined/{symbol}.xml"
 RBC_SEARCH = "https://www.rbc.ru/search/ajax/?project=rbcnews&query={q}&dateFrom={start}&dateTo={end}"
 RBC_RSS = "https://rssexport.rbc.ru/rbcnews/news/30/full.rss"
+RBC_RSS_LONG = "https://rssexport.rbc.ru/rbcnews/news/100/full.rss"   # если отдаётся — больше материалов
 SEC_ITEMS = {
     "1.01": "заключение существенного договора", "1.02": "расторжение существенного договора",
     "1.03": "банкротство", "2.01": "покупка или продажа активов",
@@ -817,8 +820,14 @@ class NewsProvider:
         except urllib.error.HTTPError as exc:
             if exc.code != 429:
                 raise
-            time.sleep(6)
+        time.sleep(10)
+        try:
             return self.fetcher.get(url)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                raise RateLimited("источник ограничивает частоту запросов; попробуйте позже "
+                                  "(удачный ответ кэшируется на день)") from exc
+            raise
 
     def _extra_items(self, key: str, ticker: str, name: str, as_of: date) -> list[dict]:
         if key == "yahoo":
@@ -882,13 +891,16 @@ class NewsProvider:
                 search = f"поиск: {len(found)}"
             except (OSError, RuntimeError, PermissionError, ValueError) as exc:
                 found = []
-                search = "поиск: ошибка"
+                search = f"поиск: ошибка ({str(exc)[:120]})"
                 self.last_report.setdefault("errors", []).append(f"РБК поиск: {exc}")
             if found:
                 self._diag[key] = search
                 return found
             names = [name_ru, name, ticker.split(".")[0].upper()]
-            feed = parse_feed(self.fetcher.get(RBC_RSS))
+            try:
+                feed = parse_feed(self.fetcher.get(RBC_RSS_LONG))
+            except (OSError, RuntimeError, PermissionError, ValueError, ET.ParseError):
+                feed = parse_feed(self.fetcher.get(RBC_RSS))
             found = items_from_rbc_rss(feed, names)
             self._diag[key] = f"{search}; общая лента: просмотрено {len(feed)}, про компанию {len(found)}"
             return found
@@ -934,6 +946,8 @@ class NewsProvider:
                 extra += fresh
             except NotApplicable as exc:
                 entry.update(status="не применимо", error=str(exc))
+            except RateLimited as exc:
+                entry.update(status="лимит", error=str(exc))
             except Exception as exc:
                 missing = "ARENA_SEC_USER_AGENT" in str(exc)
                 entry.update(status="не настроен" if missing else "ошибка", error=str(exc))

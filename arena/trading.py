@@ -188,7 +188,9 @@ class TradingProvider:
         self.today = today
         self.last_report: dict = {}
 
-    def facts(self, ticker: str, as_of: date, bars) -> dict:
+    def facts(self, ticker: str, as_of: date, bars, cutoff: date | None = None) -> dict:
+        """as_of — последний день с ценой; cutoff — граница знаний (день перед целевой датой)."""
+        cutoff = cutoff or as_of
         by = {}
         report = {"by_source": by, "errors": []}
         self.last_report = report
@@ -197,7 +199,7 @@ class TradingProvider:
 
         if is_us(ticker):
             try:
-                found = finra_facts(self.fetch, ticker, as_of, report["errors"])
+                found = finra_facts(self.fetch, ticker, cutoff, report["errors"])
                 facts.update(found)
                 by["finra"] = {"label": LABELS["finra"], "status": "ok", "count": len(found)}
             except Exception as exc:
@@ -214,13 +216,13 @@ class TradingProvider:
 
         if tk is None:
             by["options"] = {"label": LABELS["options"], "status": "ошибка", "count": 0}
-        elif self.today() != as_of:
+        elif not as_of <= self.today() <= cutoff:
             by["options"] = {"label": LABELS["options"], "status": "пропущено", "count": 0,
                              "error": "срез опционов — это «сейчас»; используется только для прогноза на "
                                       "следующую сессию после сегодняшнего закрытия"}
         else:
             try:
-                found = options_facts(tk, bars[-1].close, as_of)
+                found = options_facts(tk, bars[-1].close, self.today())
                 facts.update(found)
                 by["options"] = {"label": LABELS["options"], "status": "ok", "count": len(found)}
             except Exception as exc:
@@ -228,7 +230,7 @@ class TradingProvider:
 
         if tk is not None:
             try:
-                found = insider_facts(tk, as_of)
+                found = insider_facts(tk, cutoff)
                 facts.update(found)
                 by["insiders"] = {"label": LABELS["insiders"], "status": "ok", "count": len(found)}
             except Exception as exc:

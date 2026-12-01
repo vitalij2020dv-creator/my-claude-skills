@@ -2,7 +2,7 @@
 
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -453,3 +453,70 @@ def test_gdelt_retries_once_after_429(tmp_path, monkeypatch):
                                  extra=("gdelt",), name_lookup=lambda t: "Acme")
     facts = provider.facts("ACME", date(2026, 11, 30))
     assert len(calls) == 2 and [f["source"] for f in facts.values()] == ["GDELT · theglobeandmail.com"]
+
+
+# ---------- граница знаний: день перед целевой датой ----------
+
+def test_news_after_last_price_but_before_session_is_used_and_passes_qc(tmp_path):
+    source, last_target = _prices(tmp_path)
+    as_of = source.bars("ABC", date(2026, 1, 1), last_target - timedelta(days=1))[-1].day
+    target = _next_weekday(_next_weekday(as_of))          # между последней ценой и сессией есть дни
+    cutoff = target - timedelta(days=1)
+
+    class LateNews:
+        last_report = {"items": []}
+
+        def facts(self, ticker, knowledge_date):
+            assert knowledge_date == cutoff                  # новостям передана граница знаний
+            return {"news_1": {"value": "Acme news after last close", "date": cutoff.isoformat(),
+                               "url": "https://www.acme.com/n", "text": "..."}}
+
+    client = FakeClient()
+    rec = fc.run_forecast("ABC", target, source, Journal(tmp_path / "d"), client=client, dry_run=False,
+                          news=LateNews())
+    assert rec["cutoff"] == cutoff.isoformat() and rec["as_of"] == as_of.isoformat()
+    news_agent = rec["agents"]["news"]
+    assert news_agent["included"] and not rec["verdict"]["blocked"]
+    assert not any(v["code"] == "lookahead" for v in news_agent["violations"])
+
+
+def test_provider_keeps_news_until_cutoff_and_drops_session_day(tmp_path):
+    rss = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Acme weekend news</title><link>https://www.acme.com/news/w</link><pubDate>Sun, 29 Nov 2026 10:00:00 GMT</pubDate></item>
+<item><title>Acme session-day news</title><link>https://www.acme.com/news/s</link><pubDate>Mon, 30 Nov 2026 15:00:00 GMT</pubDate></item>
+</channel></rss>"""
+    fetcher = FakeFetcher({"https://seekingalpha.com/api/sa/combined/ACME.xml": rss})
+    provider = news.NewsProvider(fetcher, sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("seekingalpha",), name_lookup=None)
+    facts = provider.facts("ACME", date(2026, 11, 29))     # прогноз на 30.11 -> граница 29.11
+    assert [f["value"] for f in facts.values()] == ["Acme weekend news"]
+
+
+def test_gdelt_double_429_is_marked_as_rate_limit(tmp_path, monkeypatch):
+    import urllib.error
+    monkeypatch.setattr(news.time, "sleep", lambda s: None)
+
+    class Fetcher(FakeFetcher):
+        def get(self, url):
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", None, None)
+
+    provider = news.NewsProvider(Fetcher({}), sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("gdelt",), name_lookup=lambda t: "Acme")
+    provider.facts("ACME", date(2026, 11, 30))
+    assert provider.last_report["by_source"]["gdelt"]["status"] == "лимит"
+
+
+def test_rbc_note_explains_search_failure(tmp_path):
+    class Fetcher(FakeFetcher):
+        def get(self, url):
+            if "rbc.ru/search" in url:
+                raise OSError("HTTP 404 Not Found")
+            if url == news.RBC_RSS_LONG:
+                raise OSError("нет такой ленты")
+            return RBC_RSS_XML if url == news.RBC_RSS else super().get(url)
+
+    provider = news.NewsProvider(Fetcher({}), sources_path=tmp_path / "none.json", website_lookup=lambda t: None,
+                                 extra=("rbc",), name_lookup=lambda t: "Oracle")
+    provider.facts("ORCL", date(2026, 11, 30))
+    note = provider.last_report["by_source"]["rbc"]["note"]
+    assert "HTTP 404 Not Found" in note and "просмотрено 3" in note
