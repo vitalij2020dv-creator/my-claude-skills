@@ -3,166 +3,187 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Арена агентов</title>
 <style>
   :root {
-    --bg: #f5f6f8; --panel: #ffffff; --text: #16181d; --muted: #566070; --line: #dde1e8;
-    --accent: #2457d6; --accent-ink: #ffffff;
-    --ok: #146c43; --ok-bg: #e3f4ec; --warn: #8a5300; --warn-bg: #fdf0d9;
-    --bad: #a4251c; --bad-bg: #fbe5e3; --neutral-bg: #eceff4;
-    --bar-base: #8b93a1; --bar-agent: #2457d6; --bar-final: #146c43; --bar-actual: #b36200;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0e1014; --panel: #171a21; --text: #e8eaef; --muted: #98a2b3; --line: #2a2f3a;
-      --accent: #7aa2ff; --accent-ink: #0e1014;
-      --ok: #55c78f; --ok-bg: #12271e; --warn: #e6aa55; --warn-bg: #2b2112;
-      --bad: #ff8077; --bad-bg: #2f1715; --neutral-bg: #222733;
-      --bar-base: #7c8496; --bar-agent: #7aa2ff; --bar-final: #55c78f; --bar-actual: #e6aa55;
-    }
+    --bg: #0a0d12; --panel: #10151c; --panel2: #151b24; --line: #232b36;
+    --text: #e6eaf0; --muted: #8e98aa; --dim: #616c7d;
+    --up: #2bd47f; --down: #ff6470; --warn: #ffb547; --accent: #4da3ff;
+    --c-technical: #4da3ff; --c-fundamental: #2ed3b7; --c-news: #f472b6;
+    --c-sector: #a78bfa; --c-trading: #f5d04a; --c-macro: #ff9a4d; --c-chair: #9aa5b8;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
+  html { background: var(--bg); }
   body { margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px 48px; }
-  header { padding: 20px 0 12px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  h2 { font-size: 17px; margin: 0 0 10px; }
-  h3 { font-size: 15px; margin: 0; }
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px 48px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-    padding: 16px; margin-bottom: 16px; }
-  form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    align-items: end; }
-  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-  input[type=text], input[type=date] { font: inherit; padding: 9px 10px; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text); }
-  .check input { margin-top: 3px; }
-  .checks { grid-column: 1 / -1; display: flex; gap: 8px 24px; flex-wrap: wrap; }
-  button { font: inherit; cursor: pointer; border-radius: 8px; padding: 9px 14px;
-    border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
-    font-weight: 600; }
-  button:disabled { opacity: .55; cursor: progress; }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .tabs { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }
-  .tabs button[aria-selected=true] { background: var(--accent); color: var(--accent-ink);
-    border-color: var(--accent); }
-  .notice { padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 8px 0; }
-  .notice.warn { background: var(--warn-bg); color: var(--warn); }
-  .notice.bad { background: var(--bad-bg); color: var(--bad); }
-  .notice.info { background: var(--neutral-bg); color: var(--text); }
-  .verdict { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-  .big { font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
-  .kv { font-size: 13px; color: var(--muted); }
-  .chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px;
-    font-weight: 600; background: var(--neutral-bg); color: var(--text); white-space: nowrap; }
-  .chip.ok { background: var(--ok-bg); color: var(--ok); }
-  .chip.warn { background: var(--warn-bg); color: var(--warn); }
-  .chip.bad { background: var(--bad-bg); color: var(--bad); }
-  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--panel); }
-  .card.off { opacity: .8; }
-  .card header { padding: 0 0 8px; display: flex; justify-content: space-between; gap: 8px;
-    align-items: flex-start; }
-  .card p { margin: 6px 0; font-size: 14px; }
-  .meter { height: 8px; background: var(--neutral-bg); border-radius: 4px; position: relative;
-    margin: 6px 0; }
-  .meter i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
-  .meter b { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: var(--muted); }
-  ul.plain { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
-  th { font-size: 12px; color: var(--muted); font-weight: 600; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tr.click { cursor: pointer; }
-  tr.click:hover { background: var(--neutral-bg); }
+  .up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--muted); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* верхняя панель */
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 14px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand b { font-family: var(--mono); letter-spacing: .28em; font-size: 15px; }
+  .brand small { color: var(--muted); font-size: 12px; }
+  .live { width: 8px; height: 8px; border-radius: 50%; background: var(--up);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 25%, transparent); }
+  .env { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { font: 12px var(--mono); padding: 3px 9px; border: 1px solid var(--line);
+    border-radius: 999px; color: var(--muted); white-space: nowrap; }
+  .pill i { display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    margin-right: 6px; background: var(--dim); vertical-align: 0; }
+  .pill.on i { background: var(--up); }
+
+  /* командная строка */
+  form { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; padding: 14px 0; }
+  label.f { display: grid; gap: 4px; font-size: 11px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .08em; }
+  input[type=text], input[type=date] { font: 14px var(--mono); padding: 8px 10px;
+    border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  #ticker { width: 110px; text-transform: uppercase; }
+  .toggles { display: flex; gap: 6px 16px; flex-wrap: wrap; padding-bottom: 8px; }
+  .toggles label { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text); }
+  button { font: inherit; cursor: pointer; border-radius: 6px; padding: 8px 14px;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--text); }
+  button:hover { border-color: var(--muted); }
+  button.go { background: var(--up); border-color: var(--up); color: #04170c; font-weight: 700; }
+  button:disabled { opacity: .5; cursor: progress; }
+  #status { font: 12px var(--mono); color: var(--muted); min-height: 18px; }
+
+  /* вкладки */
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 6px 0 16px; }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    background: none; color: var(--muted); padding: 8px 12px; }
+  .tabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
+
+  /* заседание */
+  .session { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 18px; align-items: start; }
+  .side { position: sticky; top: 12px; display: grid; gap: 12px; }
+  .side td { white-space: nowrap; padding: 6px 4px; font-size: 12.5px; }
+  @media (max-width: 920px) {
+    .session { grid-template-columns: minmax(0, 1fr); }
+    /* на телефоне: сверху решение, затем диалог, затем графики и состав */
+    .side { display: contents; }
+    .side .dec { order: -1; }
+    .side .rest { order: 1; }
+  }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .label { font: 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  ol.transcript { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .divider { display: flex; align-items: center; gap: 10px; font: 11px var(--mono);
+    letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 8px 0 2px; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .msg { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 10px;
+    animation: rise .35s ease both; animation-delay: calc(var(--i, 0) * 70ms); }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .msg, .typing i { animation: none !important; } }
+  .avatar { width: 38px; height: 38px; border-radius: 9px; display: grid; place-items: center;
+    font: 700 12px var(--mono); color: #0a0d12; background: var(--c); }
+  .bubble { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--c);
+    border-radius: 9px; padding: 9px 12px; min-width: 0; }
+  .who { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+  .who b { color: var(--c); }
+  .who .role { color: var(--muted); font-size: 12px; }
+  .who .tag { margin-left: auto; font: 11px var(--mono); color: var(--dim); }
+  .claim { font: 15px var(--mono); margin: 5px 0 2px; font-variant-numeric: tabular-nums; }
+  .bubble p { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .bubble p.past { color: var(--muted); }
+  .facts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .fact { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line);
+    border-radius: 4px; padding: 1px 6px; overflow-wrap: anywhere; }
+  .chip { display: inline-block; font: 600 11px var(--mono); padding: 2px 8px; border-radius: 4px;
+    border: 1px solid currentColor; white-space: nowrap; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .msg.absent .bubble { border-style: dashed; background: transparent; }
+  .msg.absent .avatar { background: transparent; border: 1px dashed var(--c); color: var(--c); }
+  .msg.qc .avatar { background: transparent; border: 1px solid var(--c); color: var(--c); }
+  .msg.qc .bubble { background: color-mix(in srgb, var(--c) 7%, var(--panel)); }
+  .msg.chair .bubble { background: var(--panel2); }
+  .viol { display: flex; gap: 8px; align-items: baseline; margin-top: 5px; }
+  .big { font: 700 26px var(--mono); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .typing i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--muted);
+    margin-right: 4px; animation: blink 1.2s infinite both; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+
+  /* боковая панель решения */
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12px; margin-top: 10px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; text-align: right; font-family: var(--mono); }
+  .notice { font-size: 12.5px; padding: 8px 10px; border-radius: 6px; margin-top: 8px;
+    border-left: 3px solid var(--c, var(--muted)); background: var(--panel2); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+  th { font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  tr.click { cursor: pointer; } tr.click:hover, tr.click:focus-visible { background: var(--panel2); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--c);
+    margin-right: 7px; }
   .scroll { overflow-x: auto; }
   svg { width: 100%; height: auto; display: block; }
-  svg text { fill: var(--text); font: 11px system-ui, sans-serif; }
-  svg .m { fill: var(--muted); }
-  svg .grid { stroke: var(--line); stroke-width: 1; }
-  .bar-base { fill: var(--bar-base); } .bar-agent { fill: var(--bar-agent); }
-  .bar-final { fill: var(--bar-final); } .bar-actual { fill: var(--bar-actual); }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px;
-    border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
-  details summary { cursor: pointer; font-weight: 600; }
+  svg text { fill: var(--muted); font: 11px var(--mono); }
+  svg text.lbl { fill: var(--text); font-family: system-ui, sans-serif; }
   [hidden] { display: none !important; }
-  @media (max-width: 520px) { .big { font-size: 24px; } }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <h1>Арена агентов</h1>
-    <div class="muted">Шесть агентов спорят о минимальной и максимальной цене акции на выбранную дату. ОТК проверяет их работу, а рейтинг показывает, кто оказался прав.</div>
-  </header>
+  <div class="top">
+    <div class="brand"><span class="live" aria-hidden="true"></span><b>АРЕНА</b>
+      <small>парламент агентов · прогноз минимума и максимума цены дня</small></div>
+    <div class="env" id="env"></div>
+  </div>
 
-  <section class="panel" aria-labelledby="form-title">
-    <h2 id="form-title">Новый прогноз</h2>
-    <form id="form">
-      <label>Тикер
-        <input type="text" id="ticker" value="ORCL" maxlength="12" autocomplete="off" required>
-      </label>
-      <label>Дата прогноза
-        <input type="date" id="date" required>
-      </label>
-      <button class="primary" id="run" type="submit">Запустить прогноз</button>
-      <div class="checks">
-        <label class="check"><input type="checkbox" id="dry" checked>
-          <span>Без вызова модели: бесплатно, только проверка работы. Мнения агентов равны базовому коридору.</span></label>
-        <label class="check"><input type="checkbox" id="fund">
-          <span>Фундаментальные данные SEC (компании США)</span></label>
-      </div>
-    </form>
-    <div id="status" role="status" aria-live="polite" class="muted" style="margin-top:8px"></div>
-    <div id="config-note"></div>
-  </section>
+  <form id="form" aria-label="Новое заседание">
+    <label class="f">Тикер <input type="text" id="ticker" value="ORCL" maxlength="12" autocomplete="off" required></label>
+    <label class="f">Дата прогноза <input type="date" id="date" required></label>
+    <div class="toggles">
+      <label><input type="checkbox" id="dry" checked> без вызова модели (бесплатно, проверка)</label>
+      <label><input type="checkbox" id="fund"> данные SEC</label>
+    </div>
+    <button class="go" id="run" type="submit">Открыть заседание</button>
+  </form>
+  <div id="status" role="status" aria-live="polite"></div>
 
   <div class="tabs" role="tablist">
-    <button role="tab" id="tab-forecast" aria-selected="true">Прогноз</button>
+    <button role="tab" id="tab-session" aria-selected="true">Заседание</button>
     <button role="tab" id="tab-rating" aria-selected="false">Рейтинг агентов</button>
     <button role="tab" id="tab-history" aria-selected="false">История</button>
   </div>
 
-  <section id="view-forecast">
-    <div id="result">
-      <div class="panel muted">Введите тикер и дату и нажмите «Запустить прогноз». Результат появится здесь.</div>
-    </div>
-    <details class="panel">
-      <summary>Как это работает</summary>
-      <ol>
-        <li><b>Раунд 1.</b> Каждый агент по своим данным предлагает минимум и максимум цены дня.</li>
-        <li><b>ОТК</b> проверяет факты, даты и логику. Нарушитель получает один шанс исправиться, затем отстраняется. Ссылка на данные из будущего или выдуманный факт блокирует весь вердикт.</li>
-        <li><b>Раунд 2: спор.</b> Агенты видят позиции других и могут пересмотреть свою.</li>
-        <li><b>Итог.</b> Минимум и максимум — медианы предложений допущенных агентов.</li>
-        <li><b>После торгов</b> кнопка «Сверить с фактом» записывает реальную цену. Заслуга по каждой границе достаётся агенту, который был ближе всех к реальному минимуму и максимуму дня.</li>
-      </ol>
-      <p class="muted">Это инструмент для исследования, а не инвестиционный совет. Точно угадать границы цены на день трудно, и статистика покажет, превосходят ли агенты простой расчёт по волатильности.</p>
-    </details>
-  </section>
-
+  <section id="view-session"></section>
   <section id="view-rating" hidden></section>
   <section id="view-history" hidden></section>
 </div>
 
 <script>
 "use strict";
-const $ = (s, r = document) => r.querySelector(s);
+const $ = (q, r = document) => r.querySelector(q);
 const SVGNS = "http://www.w3.org/2000/svg";
 let CONFIG = { agents: {}, threshold: 0.8 };
 
-// Все данные от модели вставляются только как текст (textContent), не как HTML.
+const META = {
+  technical: { ru: "Техник", abbr: "ТХ" }, fundamental: { ru: "Фундаменталист", abbr: "ФН" },
+  news: { ru: "Новости", abbr: "НВ" }, sector: { ru: "Рынок и сектор", abbr: "РС" },
+  trading: { ru: "Торговля", abbr: "ТР" }, macro: { ru: "Макро", abbr: "МК" },
+};
+const meta = n => META[n] || { ru: n, abbr: String(n).slice(0, 2).toUpperCase() };
+const colorOf = n => `var(--c-${n}, var(--accent))`;
+
+// Всё, что пришло от модели, вставляется только как текст (textContent), не как HTML.
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === "class") e.className = v;
+    else if (k === "style") e.setAttribute("style", v);
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid == null || kid === false) continue;
     e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
@@ -174,9 +195,23 @@ function s(tag, attrs, ...kids) {
   for (const kid of kids) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return e;
 }
-const fmt = n => (n == null ? "—" : Number(n).toFixed(2));
-const pct = n => (n == null ? "—" : Math.round(n * 100) + "%");
-const sign = n => (n == null ? "—" : (n >= 0 ? "+" : "") + Number(n).toFixed(2));
+const num = v => typeof v === "number" && isFinite(v);
+const fmt = v => (num(v) ? v.toFixed(2) : "—");
+const pct = v => (num(v) ? Math.round(v * 100) + "%" : "—");
+const range = (lo, hi) => `${fmt(lo)} — ${fmt(hi)}`;
+function fmtVal(v) {
+  if (!num(v)) return String(v);
+  const a = Math.abs(v);
+  if (a >= 1e9) return (v / 1e9).toFixed(2) + " млрд";
+  if (a >= 1e6) return (v / 1e6).toFixed(2) + " млн";
+  return String(Math.round(v * 10000) / 10000);
+}
+function scoreEl(v) {
+  if (!num(v)) return null;
+  const cls = v > 0.05 ? "up" : v < -0.05 ? "down" : "flat";
+  const mark = cls === "up" ? "▲" : cls === "down" ? "▼" : "■";
+  return h("span", { class: cls, style: "white-space:nowrap" }, ` ${mark} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`);
+}
 
 async function api(path, body) {
   const opts = body === undefined ? {} :
@@ -186,221 +221,291 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || ("ошибка " + r.status));
   return data;
 }
-
 function nextWeekday() {
   const d = new Date();
   do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
   return d.toISOString().slice(0, 10);
 }
-
-/* ---------- вердикт ---------- */
-function labelClass(label) {
-  if (label === "бычий") return "ok";
-  if (label === "медвежий" || label.startsWith("заблокирован")) return "bad";
-  if (label === "неполный") return "warn";
-  return "";
+function verdictColor(label) {
+  if (label === "бычий") return "var(--up)";
+  if (label === "медвежий" || label.startsWith("заблокирован")) return "var(--down)";
+  if (label === "неполный") return "var(--warn)";
+  return "var(--muted)";
 }
 
-/* ---------- график коридоров ---------- */
-function chart(rec) {
-  const rows = [{ label: "Базовый расчёт", lo: rec.baseline.low, hi: rec.baseline.high, cls: "bar-base" }];
-  for (const [name, r] of Object.entries(rec.agents)) {
-    if (r.included) rows.push({ label: name, lo: r.low, hi: r.high, cls: "bar-agent", r1: r.round1 });
-  }
-  rows.push({ label: "Итог (медиана)", lo: rec.verdict.low, hi: rec.verdict.high, cls: "bar-final" });
-  const o = rec.outcome;
-  if (o && o.day_low != null) rows.push({ label: "Факт дня", lo: o.day_low, hi: o.day_high, cls: "bar-actual" });
+/* ---------- сообщения ленты ---------- */
+let MSG_INDEX = 0, ANIMATE = true;
+function msg(kind, who, ...body) {
+  const style = `--c:${who.c};--i:${ANIMATE ? MSG_INDEX++ : 0}`;
+  return h("li", { class: "msg " + kind, style },
+    h("div", { class: "avatar", "aria-hidden": "true" }, who.abbr),
+    h("div", { class: "bubble" },
+      h("div", { class: "who" }, h("b", {}, who.name), who.role ? h("span", { class: "role" }, who.role) : null,
+        who.tag ? h("span", { class: "tag" }, who.tag) : null),
+      ...body));
+}
+const divider = text => h("li", { class: "divider", role: "separator" }, text);
+const CHAIR = { c: "var(--c-chair)", abbr: "ПР", name: "Председатель" };
+const chair = (...body) => msg("chair", CHAIR, ...body);
+function agentWho(name, tag) {
+  const m = meta(name);
+  return { c: colorOf(name), abbr: m.abbr, name: m.ru, role: name, tag };
+}
+function facts(cited) {
+  if (!cited || !cited.length) return null;
+  return h("div", { class: "facts", "aria-label": "Факты, на которые опирается агент" },
+    cited.map(c => h("span", { class: "fact" },
+      `${c.name}${"value" in c ? " = " + fmtVal(c.value) : ""} · ${c.date}`)));
+}
+function qcMsg(violations, note) {
+  const critical = violations.some(v => v.severity === "critical");
+  const who = { c: critical ? "var(--down)" : "var(--warn)", abbr: "ОТК", name: "ОТК", role: "контроль качества" };
+  return msg("qc", who,
+    violations.map(v => h("div", { class: "viol" },
+      h("span", { class: "chip", style: `color:${v.severity === "critical" ? "var(--down)" : "var(--warn)"}` },
+        v.severity === "critical" ? "КРИТИЧНО" : "замечание"),
+      h("span", {}, `${v.code}: ${v.detail}`))),
+    note ? h("p", {}, note) : null);
+}
+function changeTags(before, after) {
+  if (![before.low, before.high, after.low, after.high].every(num)) return [];
+  const shift = ((after.low + after.high) - (before.low + before.high)) / 2;
+  const widen = (after.high - after.low) - (before.high - before.low);
+  const eps = Math.max(0.005, Math.abs(before.high - before.low) * 0.01);
+  const tags = [];
+  if (Math.abs(shift) > eps) tags.push([shift > 0 ? "сдвинул вверх" : "сдвинул вниз", shift > 0 ? "var(--up)" : "var(--down)"]);
+  if (Math.abs(widen) > eps) tags.push([widen < 0 ? "сузил коридор" : "расширил коридор", "var(--accent)"]);
+  return tags;
+}
 
-  // в масштаб входят и позиции до спора, чтобы пунктир не выходил за поле графика
-  const values = rows.flatMap(r => [r.lo, r.hi].concat(r.r1 ? [r.r1.low, r.r1.high] : []))
-    .concat([rec.close_as_of]);
-  if (o) values.push(o.close);
-  let min = Math.min(...values), max = Math.max(...values);
-  const pad = (max - min) * 0.06 || 1;
-  min -= pad; max += pad;
+/* ---------- лента заседания ---------- */
+function round1Of(rec, r) {
+  if (r.round1 && "reasoning" in r.round1) return r.round1;
+  if ((rec.debate_rounds || 1) < 2 || !r.round1) return r;           // спора не было: текущее = раунд 1
+  return { ...r.round1, reasoning: null, past_effect: "", cited: [], violations: [], included: r.included };
+}
+function participated(r) {
+  return "debated" in r ? r.debated : !!(r.included && r.round1);  // старые записи без флага
+}
 
-  const W = 720, L = 128, R = 600, top = 26, rowH = 30, H = top + rows.length * rowH + 8;
-  const x = v => L + (v - min) / (max - min) * (R - L);
-  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
-    "aria-label": "Диапазоны цены по агентам, итог и факт" });
-  for (let i = 0; i <= 4; i++) {
-    const v = min + (max - min) * i / 4, gx = x(v);
-    svg.append(s("line", { x1: gx, x2: gx, y1: top - 6, y2: H - 4, class: "grid" }));
-    svg.append(s("text", { x: gx, y: 12, "text-anchor": "middle", class: "m" }, v.toFixed(1)));
-  }
-  rows.forEach((r, i) => {
-    const y = top + i * rowH, mid = y + rowH / 2;
-    svg.append(s("text", { x: 0, y: mid + 4 }, r.label));
-    if (r.r1 && (r.r1.low !== r.lo || r.r1.high !== r.hi)) {
-      svg.append(s("line", { x1: x(r.r1.low), x2: x(r.r1.high), y1: mid, y2: mid,
-        stroke: "var(--muted)", "stroke-width": 2, "stroke-dasharray": "3 3" }));
+function transcript(rec) {
+  const items = [], v = rec.verdict, o = rec.outcome, rounds = rec.debate_rounds || 1;
+  const names = Object.keys(rec.agents);
+  items.push(divider("Заседание открыто"));
+  items.push(chair(h("p", {},
+    `Повестка: ${rec.ticker} на ${rec.target_date}. Последнее закрытие `, h("span", { class: "mono" }, fmt(rec.close_as_of)),
+    ` (${rec.as_of}), горизонт ${rec.horizon} торг. дн. Базовый расчёт по волатильности: `,
+    h("span", { class: "mono" }, range(rec.baseline.low, rec.baseline.high)), "."),
+    rec.dry_run ? h("p", { class: "past" }, "Тестовый режим: модель не вызывалась, агенты повторяют базовый расчёт.") : null));
+
+  items.push(divider("Раунд 1 · первые позиции"));
+  for (const name of names) {
+    const r = rec.agents[name], r1 = round1Of(rec, r);
+    if (r.status === "нет данных") {
+      items.push(msg("absent", agentWho(name, "не участвует"),
+        h("p", { class: "past" }, "Нет данных: источник для этой группы пока не подключён.")));
+      continue;
     }
-    svg.append(s("rect", { x: x(r.lo), y: mid - 6, width: Math.max(2, x(r.hi) - x(r.lo)),
-      height: 12, rx: 3, class: r.cls }));
-    svg.append(s("text", { x: R + 8, y: mid + 4, class: "m" }, `${fmt(r.lo)} – ${fmt(r.hi)}`));
+    items.push(msg("agent", agentWho(name, "раунд 1"),
+      num(r1.low) ? h("div", { class: "claim" }, "Предлагаю ", range(r1.low, r1.high), scoreEl(r1.score)) :
+        h("div", { class: "claim flat" }, "позиция не принята"),
+      r1.reasoning === null ? h("p", { class: "past" }, "(текст первого раунда в этой записи не сохранён)") :
+        (r1.reasoning ? h("p", {}, r1.reasoning) : null),
+      r1.past_effect ? h("p", { class: "past" }, "Как было в прошлом: " + r1.past_effect) : null,
+      facts(r1.cited)));
+    if (r1.violations && r1.violations.length) {
+      items.push(qcMsg(r1.violations, r1.included ?
+        (r1.attempts > 1 ? `Агент исправил ответ со ${r1.attempts}-й попытки и допущен.` : "Замечание учтено, агент допущен.") :
+        "Агент отстранён от заседания."));
+    }
+  }
+
+  if (rounds >= 2) {
+    items.push(divider("Раунд 2 · спор"));
+    for (const name of names) {
+      const r = rec.agents[name];
+      if (!participated(r)) continue;
+      const before = round1Of(rec, r);
+      if (r.round2_rejected) {
+        const x = r.round2_rejected;
+        items.push(msg("agent", agentWho(name, "раунд 2"),
+          num(x.low) ? h("div", { class: "claim" }, "Предлагаю ", range(x.low, x.high), scoreEl(x.score)) : null,
+          x.reasoning ? h("p", {}, x.reasoning) : null));
+        items.push(qcMsg(x.violations || [], "Ответ отклонён. В решении остаётся позиция первого раунда."));
+        continue;
+      }
+      const tags = changeTags(before, r);
+      items.push(msg("agent", agentWho(name, "раунд 2"),
+        tags.length ? h("div", { class: "claim" }, h("span", { class: "muted" }, range(before.low, before.high)), " → ",
+          range(r.low, r.high), scoreEl(r.score)) :
+          h("div", { class: "claim" }, "Остаюсь при своём: ", range(r.low, r.high), scoreEl(r.score)),
+        tags.length ? h("div", { class: "chips" }, tags.map(([t, c]) => h("span", { class: "chip", style: `color:${c}` }, t))) : null,
+        r.reasoning ? h("p", {}, r.reasoning) : null,
+        facts(r.cited)));
+      if (r.violations && r.violations.length) items.push(qcMsg(r.violations, "Замечание учтено, ответ принят."));
+    }
+  } else {
+    items.push(chair(h("p", { class: "past" }, "Спор не проводился: допущено меньше двух агентов.")));
+  }
+
+  items.push(divider("Решение"));
+  const voters = names.filter(n => rec.agents[n].included).map(n => meta(n).ru);
+  items.push(chair(
+    h("div", { class: "big", style: v.blocked ? "color:var(--muted)" : "" }, range(v.low, v.high)),
+    h("div", { class: "chips" }, h("span", { class: "chip", style: `color:${verdictColor(v.label)}` }, v.label),
+      h("span", { class: "chip", style: "color:var(--muted)" }, `оценка ${num(v.score) ? (v.score >= 0 ? "+" : "−") + Math.abs(v.score).toFixed(2) : "—"}`)),
+    h("p", {}, voters.length ? `Медиана предложений: ${voters.join(", ")}.` : "Допущенных агентов нет, взят базовый расчёт."),
+    v.blocked ? h("p", { class: "down" }, "ОТК заблокировал решение: найдено критичное нарушение (данные из будущего или выдуманный факт). Числа выше только для справки, рекомендации нет.") :
+      !v.complete ? h("p", { class: "past" }, `Рекомендации нет: не хватает групп — ${v.missing_groups.map(n => meta(n).ru).join(", ")}.`) : null));
+
+  if (o) {
+    items.push(divider("Итоги торгов"));
+    const credit = o.credit ? [["минимуму", o.credit.low], ["максимуму", o.credit.high]].map(([w, list]) =>
+      h("span", {}, `Ближе всех к ${w} дня: `,
+        list.length ? list.map((n, i) => [i ? ", " : "", h("b", { style: `color:${colorOf(n)}` }, meta(n).ru)]) : "—", ". ")) : null;
+    items.push(chair(
+      h("div", { class: "claim" }, "Факт: закрытие ", fmt(o.close), h("span", { class: "muted" }, `  · день ${range(o.day_low, o.day_high)}`)),
+      h("p", {}, o.hit_verdict ? h("span", { class: "up" }, "✓ Закрытие попало в коридор парламента.") :
+        h("span", { class: "down" }, "✗ Закрытие вышло за коридор парламента."),
+        ` Базовый расчёт ${o.hit_baseline ? "попал" : "не попал"}.`),
+      credit ? h("p", {}, credit) : null));
+  }
+  return h("ol", { class: "transcript", "aria-label": "Ход заседания" }, items);
+}
+
+/* ---------- боковая панель ---------- */
+function chart(rec) {
+  const rows = [{ label: "База", lo: rec.baseline.low, hi: rec.baseline.high, c: "var(--dim)" }];
+  for (const [n, r] of Object.entries(rec.agents)) if (r.included) rows.push({ label: meta(n).ru, lo: r.low, hi: r.high, c: colorOf(n) });
+  rows.push({ label: "Решение", lo: rec.verdict.low, hi: rec.verdict.high, c: "var(--text)" });
+  const o = rec.outcome;
+  if (o && num(o.day_low)) rows.push({ label: "Факт дня", lo: o.day_low, hi: o.day_high, c: "var(--warn)" });
+  const vals = rows.flatMap(r => [r.lo, r.hi]).concat([rec.close_as_of], o ? [o.close] : []).filter(num);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  const pad = (max - min) * 0.06 || 1; min -= pad; max += pad;
+  const W = 360, L = 100, R = 252, top = 8, rowH = 24, H = top + rows.length * rowH + 4;
+  const x = v => L + (v - min) / (max - min) * (R - L);
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Коридоры цены по агентам, решение и факт" });
+  rows.forEach((r, i) => {
+    const mid = top + i * rowH + rowH / 2;
+    svg.append(s("text", { x: 0, y: mid + 4, class: "lbl" }, r.label));
+    svg.append(s("rect", { x: x(r.lo), y: mid - 4, width: Math.max(2, x(r.hi) - x(r.lo)), height: 8, rx: 2, fill: r.c }));
+    svg.append(s("text", { x: R + 6, y: mid + 4 }, `${fmt(r.lo)}–${fmt(r.hi)}`));
   });
   const cx = x(rec.close_as_of);
-  svg.append(s("line", { x1: cx, x2: cx, y1: top - 4, y2: H - 4, stroke: "var(--text)",
-    "stroke-width": 1.5, "stroke-dasharray": "4 3" }));
-  if (o) {
-    const ax = x(o.close);
-    svg.append(s("line", { x1: ax, x2: ax, y1: top - 4, y2: H - 4, stroke: "var(--bar-actual)",
-      "stroke-width": 2 }));
-  }
-  const legend = h("div", { class: "legend" },
-    h("span", { style: "--c:var(--bar-base)" }, "Базовый расчёт"),
-    h("span", { style: "--c:var(--bar-agent)" }, "Агенты после спора (пунктир: позиция до спора)"),
-    h("span", { style: "--c:var(--bar-final)" }, "Итог"),
-    h("span", { style: "--c:var(--text)" }, "Последняя цена закрытия"),
-    o ? h("span", { style: "--c:var(--bar-actual)" }, "Факт: цена закрытия и диапазон дня") : null);
-  return h("div", {}, svg, legend);
+  svg.append(s("line", { x1: cx, x2: cx, y1: top, y2: H - 2, stroke: "var(--muted)", "stroke-dasharray": "3 3" }));
+  if (o) { const ax = x(o.close); svg.append(s("line", { x1: ax, x2: ax, y1: top, y2: H - 2, stroke: "var(--warn)", "stroke-width": 1.5 })); }
+  return h("div", {}, svg, h("div", { class: "muted", style: "font-size:11px;margin-top:6px" },
+    "пунктир — последнее закрытие" + (o ? ", оранжевая линия — факт закрытия" : "")));
 }
 
-/* ---------- карточка агента ---------- */
-function agentCard(name, r) {
-  const included = !!r.included;
-  const status = included ? ["в вердикте", "ok"] :
-    (r.status === "нет данных" ? ["нет данных", ""] : ["исключён ОТК", "bad"]);
-  const changed = included && r.round1 && (r.round1.low !== r.low || r.round1.high !== r.high);
-  const body = [];
-  if (included) {
-    const v = Math.max(-1, Math.min(1, r.score || 0));
-    const fill = h("i", { style: `background:var(--${v >= 0 ? "ok" : "bad"});` +
-      (v >= 0 ? `left:50%;width:${v * 50}%` : `right:50%;width:${-v * 50}%`) });
-    body.push(h("div", { class: "kv" }, `Оценка ${sign(r.score)}  (от −1 вниз до +1 вверх)`),
-      h("div", { class: "meter", "aria-hidden": "true" }, h("b"), fill),
-      h("div", {}, h("b", {}, `${fmt(r.low)} – ${fmt(r.high)}`), "  ",
-        changed ? h("span", { class: "chip warn" }, "изменил позицию в споре") : null));
-    if (r.reasoning) body.push(h("p", {}, r.reasoning));
-    if (r.past_effect) body.push(h("p", { class: "muted" }, "Как было в прошлом: " + r.past_effect));
-    if (r.cited && r.cited.length) {
-      body.push(h("div", { class: "kv" }, "Опирается на: ",
-        r.cited.map(c => `${c.name} (${c.date})`).join(", ")));
-    }
-  } else if (r.status === "нет данных") {
-    body.push(h("p", { class: "muted" }, "Источник данных для этой группы пока не подключён."));
-  } else if (r.reasoning) {
-    body.push(h("p", { class: "muted" }, r.reasoning));
-  }
-  if (r.violations && r.violations.length) {
-    body.push(h("div", { class: "kv" }, "Замечания ОТК:"),
-      h("ul", { class: "plain" }, r.violations.map(v =>
-        h("li", {}, h("span", { class: "chip " + (v.severity === "critical" ? "bad" : "warn") },
-          v.severity === "critical" ? "критично" : "замечание"), " ", `${v.code}: ${v.detail}`))));
-  }
-  if (r.debate_failed) body.push(h("p", { class: "kv" }, "Ответ во втором раунде не прошёл ОТК, осталась позиция первого раунда."));
-  return h("article", { class: "card" + (included ? "" : " off") },
-    h("header", {}, h("div", {}, h("h3", {}, name), h("div", { class: "kv" }, CONFIG.agents[name] || "")),
-      h("span", { class: "chip " + status[1] }, status[0])),
-    ...body,
-    h("div", { class: "kv" }, `версия инструкции ${r.version}` + (r.attempts > 1 ? `, попыток: ${r.attempts}` : "")));
-}
-
-/* ---------- результат прогноза ---------- */
-function renderForecast(rec) {
+function side(rec) {
   const v = rec.verdict, o = rec.outcome;
-  const box = h("div", {});
   const notes = [];
-  if (rec.dry_run) notes.push(h("div", { class: "notice info" },
-    "Тестовый режим: модель не вызывалась, позиции агентов равны базовому коридору. Для настоящего прогноза снимите галочку «Без вызова модели»."));
-  if (v.blocked) notes.push(h("div", { class: "notice bad" },
-    "ОТК заблокировал вердикт: найдено критичное нарушение (данные из будущего или выдуманный факт). Рекомендации нет."));
-  else if (!v.complete) notes.push(h("div", { class: "notice warn" },
-    "Вердикт неполный, рекомендации нет. Нет данных или исключены: " + v.missing_groups.join(", ") + "."));
-  if (rec.needs_review) notes.push(h("div", { class: "notice info" }, "Этот прогноз нужно проверить человеку."));
-  if (o) notes.push(h("div", { class: "notice " + (o.hit_verdict ? "info" : "warn") },
-    `Факт: закрытие ${fmt(o.close)}, диапазон дня ${fmt(o.day_low)} – ${fmt(o.day_high)}. ` +
-    (o.hit_verdict ? "Цена закрытия попала в итоговый коридор." : "Цена закрытия вышла за итоговый коридор.") +
-    ` Базовый расчёт ${o.hit_baseline ? "попал" : "не попал"}.`));
-
-  const credit = o && o.credit ? h("p", { class: "muted" },
-    "Кто оказался ближе всех к реальным границам дня: минимум — " +
-    (o.credit.low.join(", ") || "—") + "; максимум — " + (o.credit.high.join(", ") || "—") + ".") : null;
-
-  box.append(
-    h("section", { class: "panel" },
-      h("div", { class: "verdict" },
-        h("div", {}, h("div", { class: "kv" }, `${rec.ticker} на ${rec.target_date}`),
-          h("div", { class: "big" }, `${fmt(v.low)} – ${fmt(v.high)}`),
-          h("div", { class: "kv" }, "минимум – максимум цены дня")),
-        h("div", {}, h("div", { class: "kv" }, "Вердикт"),
-          h("div", {}, h("span", { class: "chip " + labelClass(v.label), style: "font-size:15px" }, v.label)),
-          h("div", { class: "kv" }, `средняя оценка ${sign(v.score)}`)),
-        h("div", { class: "kv" },
-          h("div", {}, `Последние данные: ${rec.as_of}, закрытие ${fmt(rec.close_as_of)}`),
-          h("div", {}, `Горизонт: ${rec.horizon} торг. дн.`),
-          h("div", {}, `Раундов спора: ${rec.debate_rounds}`),
-          h("div", {}, `Базовый коридор: ${fmt(rec.baseline.low)} – ${fmt(rec.baseline.high)}`))),
-      ...notes, credit),
-    h("section", { class: "panel" }, h("h2", {}, "Диапазоны по агентам"), chart(rec)),
-    h("section", { class: "panel" }, h("h2", {}, "Парламент агентов"),
-      h("div", { class: "grid" }, Object.entries(rec.agents).map(([n, r]) => agentCard(n, r)))));
-
-  if (!o) {
-    box.append(h("div", { class: "panel" },
-      h("button", { onclick: () => scoreNow(rec.ticker) }, "Сверить с фактом после торгов"),
-      h("span", { class: "muted" }, "  Работает, когда биржа уже закрылась по этой дате.")));
-  }
-  $("#result").replaceChildren(box);
+  if (rec.dry_run) notes.push(h("div", { class: "notice", style: "--c:var(--accent)" }, "Тестовый режим: для настоящего прогноза снимите «без вызова модели»."));
+  if (rec.needs_review) notes.push(h("div", { class: "notice", style: "--c:var(--warn)" }, "Прогноз нужно проверить человеку."));
+  const comp = Object.entries(rec.agents).map(([n, r]) => {
+    const st = r.included ? ["в решении", "var(--up)"] : r.status === "нет данных" ? ["нет данных", "var(--dim)"] : ["отстранён", "var(--down)"];
+    return h("tr", {}, h("td", {}, h("span", { class: "dot", style: `--c:${colorOf(n)}` }), meta(n).ru),
+      h("td", {}, h("span", { class: "chip", style: `color:${st[1]}` }, st[0])),
+      h("td", { class: "num" }, r.included ? `${fmt(r.low)}–${fmt(r.high)}` : "—"));
+  });
+  return h("aside", { class: "side", "aria-label": "Решение" },
+    h("div", { class: "panel dec" },
+      h("div", { class: "label" }, `Решение · ${rec.ticker} · ${rec.target_date}`),
+      h("div", { class: "big", style: "margin-top:6px" }, range(v.low, v.high)),
+      h("div", { class: "chips" }, h("span", { class: "chip", style: `color:${verdictColor(v.label)}` }, v.label)),
+      h("dl", { class: "kv" },
+        h("dt", {}, "Закрытие " + rec.as_of), h("dd", {}, fmt(rec.close_as_of)),
+        h("dt", {}, "Базовый расчёт"), h("dd", {}, range(rec.baseline.low, rec.baseline.high)),
+        h("dt", {}, "Горизонт"), h("dd", {}, `${rec.horizon} торг. дн.`),
+        h("dt", {}, "Раундов спора"), h("dd", {}, rec.debate_rounds || 1),
+        o ? [h("dt", {}, "Факт закрытия"), h("dd", { class: o.hit_verdict ? "up" : "down" }, `${fmt(o.close)} ${o.hit_verdict ? "✓" : "✗"}`)] : null),
+      notes,
+      o ? null : h("div", { style: "margin-top:10px" },
+        h("button", { type: "button", onclick: () => scoreNow(rec.ticker) }, "Сверить с фактом"),
+        h("div", { class: "muted", style: "font-size:11px;margin-top:4px" }, "когда биржа закрылась по этой дате"))),
+    h("div", { class: "panel rest" }, h("div", { class: "label", style: "margin-bottom:8px" }, "Коридоры"), chart(rec)),
+    h("div", { class: "panel rest" }, h("div", { class: "label" }, "Состав парламента"), h("table", {}, h("tbody", {}, comp))));
 }
 
-/* ---------- рейтинг ---------- */
+function renderSession(rec, animate) {
+  MSG_INDEX = 0; ANIMATE = !!animate;
+  $("#view-session").replaceChildren(h("div", { class: "session" }, h("div", {}, transcript(rec)), side(rec)));
+}
+function renderWelcome() {
+  MSG_INDEX = 0; ANIMATE = true;
+  $("#view-session").replaceChildren(h("ol", { class: "transcript" },
+    divider("Заседание не открыто"),
+    chair(h("p", {}, "Введите тикер и дату и нажмите «Открыть заседание»."),
+      h("p", { class: "past" }, "Порядок: раунд 1 — агенты предлагают минимум и максимум цены дня; ОТК проверяет факты, даты и логику; раунд 2 — спор: агенты видят позиции друг друга и могут передумать; решение — медиана предложений; после торгов — сверка с фактом и заслуги тем, кто был ближе всех."),
+      h("p", { class: "past" }, "Это инструмент для исследования, а не инвестиционный совет."))));
+}
+function renderWaiting(dry) {
+  MSG_INDEX = 0; ANIMATE = true;
+  $("#view-session").replaceChildren(h("ol", { class: "transcript" },
+    divider("Идёт заседание"),
+    chair(h("p", {}, dry ? "Считаю базовый расчёт…" : "Агенты изучают данные и спорят. Это может занять около минуты."),
+      h("div", { class: "typing", "aria-hidden": "true" }, h("i"), h("i"), h("i")))));
+}
+
+/* ---------- рейтинг и история ---------- */
 async function loadRating() {
   const box = $("#view-rating");
   box.replaceChildren(h("div", { class: "muted" }, "Загрузка…"));
   try {
     const d = await api("/api/report");
+    const name = n => [h("span", { class: "dot", style: `--c:${colorOf(n)}` }), meta(n).ru];
     const rows = d.ratings.map(r => h("tr", {},
-      h("td", {}, r.agent), h("td", { class: "num" }, r.horizon), h("td", { class: "num" }, r.n),
+      h("td", {}, name(r.agent)), h("td", { class: "num" }, r.horizon), h("td", { class: "num" }, r.n),
       h("td", { class: "num" }, pct(r.accuracy)), h("td", { class: "num" }, pct(r.baseline)),
-      h("td", { class: "num" }, r.rating == null ? "—" : r.rating.toFixed(1)),
-      h("td", {}, h("span", { class: "chip " + (r.status.startsWith("НИЖЕ") ? "bad" :
-        r.status === "в норме" ? "ok" : "") }, r.status))));
-    const debate = d.debate.map(c => h("tr", {},
-      h("td", {}, c.agent), h("td", { class: "num" }, `${c.won} из ${c.total}`),
-      h("td", { class: "num" }, pct(c.share)), h("td", { class: "num" }, c.n), h("td", {}, c.status)));
+      h("td", { class: "num" }, num(r.rating) ? r.rating.toFixed(1) : "—"),
+      h("td", {}, h("span", { class: "chip", style: `color:${r.status.startsWith("НИЖЕ") ? "var(--down)" : r.status === "в норме" ? "var(--up)" : "var(--muted)"}` }, r.status))));
+    const debate = d.debate.map(c => h("tr", {}, h("td", {}, name(c.agent)),
+      h("td", { class: "num" }, `${c.won} из ${c.total}`), h("td", { class: "num" }, pct(c.share)),
+      h("td", { class: "num" }, c.n), h("td", { class: "muted" }, c.status)));
     box.replaceChildren(
-      h("div", { class: "panel" }, h("h2", {}, "Сводка"),
-        h("div", { class: "muted" }, `Прогнозов: ${d.total}, с фактом: ${d.scored}, на проверку человеком: ${d.needs_review}. ` +
-          `Порог: точность не ниже ${pct(d.threshold)} и выше базового расчёта.`),
-        h("p", {}, h("button", { onclick: () => scoreNow(null) }, "Сверить все прогнозы с фактом"))),
-      h("div", { class: "panel scroll" }, h("h2", {}, "Точность по горизонтам"),
+      h("div", { class: "panel", style: "margin-bottom:12px" },
+        h("div", { class: "label" }, "Сводка"),
+        h("p", {}, `Прогнозов: ${d.total} · с фактом: ${d.scored} · на проверку человеком: ${d.needs_review}`),
+        h("p", { class: "muted" }, `Порог: точность не ниже ${pct(d.threshold)} и выше базового расчёта.`),
+        h("button", { type: "button", onclick: () => scoreNow(null) }, "Сверить все прогнозы с фактом")),
+      h("div", { class: "panel scroll", style: "margin-bottom:12px" }, h("div", { class: "label" }, "Точность по горизонтам"),
         rows.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Агент"), h("th", { class: "num" }, "Дней"),
-          h("th", { class: "num" }, "Прогнозов"), h("th", { class: "num" }, "Точность"),
-          h("th", { class: "num" }, "Базовый"), h("th", { class: "num" }, "Рейтинг"), h("th", {}, "Статус"))),
-          h("tbody", {}, rows)) : h("div", { class: "muted" }, "Пока нет прогнозов с известным фактом.")),
-      h("div", { class: "panel scroll" }, h("h2", {}, "Заслуги в споре"),
-        h("div", { class: "muted" }, "Доля границ (минимум и максимум), где агент оказался ближе всех к реальному значению дня. В порог не входит."),
-        debate.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Агент"), h("th", { class: "num" }, "Границ угадано"),
-          h("th", { class: "num" }, "Доля"), h("th", { class: "num" }, "Сессий"), h("th", {}, "Статус"))),
-          h("tbody", {}, debate)) : h("div", { class: "muted" }, "Пока нет данных.")));
-  } catch (e) { box.replaceChildren(h("div", { class: "notice bad", role: "alert" }, e.message)); }
+          h("th", { class: "num" }, "Прогнозов"), h("th", { class: "num" }, "Точность"), h("th", { class: "num" }, "База"),
+          h("th", { class: "num" }, "Рейтинг"), h("th", {}, "Статус"))), h("tbody", {}, rows)) :
+          h("p", { class: "muted" }, "Пока нет прогнозов с известным фактом.")),
+      h("div", { class: "panel scroll" }, h("div", { class: "label" }, "Заслуги в споре"),
+        h("p", { class: "muted" }, "Доля границ дня (минимум и максимум), где агент был ближе всех к факту. В порог не входит."),
+        debate.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Агент"), h("th", { class: "num" }, "Границ"),
+          h("th", { class: "num" }, "Доля"), h("th", { class: "num" }, "Сессий"), h("th", {}, "Статус"))), h("tbody", {}, debate)) :
+          h("p", { class: "muted" }, "Пока нет данных.")));
+  } catch (e) { box.replaceChildren(h("div", { class: "notice", style: "--c:var(--down)", role: "alert" }, e.message)); }
 }
-
-/* ---------- история ---------- */
 async function loadHistory() {
   const box = $("#view-history");
   box.replaceChildren(h("div", { class: "muted" }, "Загрузка…"));
   try {
     const list = await api("/api/records");
-    if (!list.length) { box.replaceChildren(h("div", { class: "panel muted" }, "Пока нет прогнозов.")); return; }
+    if (!list.length) { box.replaceChildren(h("div", { class: "panel muted" }, "Заседаний ещё не было.")); return; }
     box.replaceChildren(h("div", { class: "panel scroll" }, h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}, "Дата"), h("th", {}, "Тикер"), h("th", {}, "Вердикт"),
-        h("th", { class: "num" }, "Прогноз"), h("th", { class: "num" }, "Факт"))),
+        h("th", { class: "num" }, "Решение"), h("th", { class: "num" }, "Факт"))),
       h("tbody", {}, list.map(r => h("tr", { class: "click", tabindex: "0",
         onclick: () => openRecord(r.ticker, r.target_date),
         onkeydown: e => { if (e.key === "Enter") openRecord(r.ticker, r.target_date); } },
-        h("td", {}, r.target_date), h("td", {}, r.ticker),
-        h("td", {}, h("span", { class: "chip " + labelClass(r.label) }, r.label), r.dry_run ? " (тест)" : ""),
-        h("td", { class: "num" }, `${fmt(r.low)} – ${fmt(r.high)}`),
-        h("td", { class: "num" }, r.outcome ? `${fmt(r.outcome.close)} ${r.outcome.hit_verdict ? "✓" : "✗"}` : "—")))))));
-  } catch (e) { box.replaceChildren(h("div", { class: "notice bad", role: "alert" }, e.message)); }
+        h("td", { class: "mono" }, r.target_date), h("td", { class: "mono" }, r.ticker),
+        h("td", {}, h("span", { class: "chip", style: `color:${verdictColor(r.label)}` }, r.label), r.dry_run ? h("span", { class: "muted" }, " тест") : null),
+        h("td", { class: "num" }, range(r.low, r.high)),
+        h("td", { class: "num " + (r.outcome ? (r.outcome.hit_verdict ? "up" : "down") : "") },
+          r.outcome ? `${fmt(r.outcome.close)} ${r.outcome.hit_verdict ? "✓" : "✗"}` : "—")))))));
+  } catch (e) { box.replaceChildren(h("div", { class: "notice", style: "--c:var(--down)", role: "alert" }, e.message)); }
 }
 async function openRecord(ticker, day) {
   try {
-    renderForecast(await api(`/api/record?ticker=${encodeURIComponent(ticker)}&date=${day}`));
-    showTab("forecast");
-  } catch (e) { alert(e.message); }
+    renderSession(await api(`/api/record?ticker=${encodeURIComponent(ticker)}&date=${encodeURIComponent(day)}`), false);
+    showTab("session");
+  } catch (e) { setStatus("Ошибка: " + e.message); }
 }
 async function scoreNow(ticker) {
   setStatus("Сверяю с фактом…");
@@ -412,45 +517,47 @@ async function scoreNow(ticker) {
   } catch (e) { setStatus("Ошибка: " + e.message); }
 }
 
-/* ---------- вкладки и форма ---------- */
+/* ---------- вкладки, форма, запуск ---------- */
 function showTab(name) {
-  for (const n of ["forecast", "rating", "history"]) {
+  for (const n of ["session", "rating", "history"]) {
     $("#view-" + n).hidden = n !== name;
     $("#tab-" + n).setAttribute("aria-selected", String(n === name));
   }
   if (name === "rating") loadRating();
   if (name === "history") loadHistory();
 }
-for (const n of ["forecast", "rating", "history"]) $("#tab-" + n).addEventListener("click", () => showTab(n));
+for (const n of ["session", "rating", "history"]) $("#tab-" + n).addEventListener("click", () => showTab(n));
 function setStatus(t) { $("#status").textContent = t; }
 
 $("#form").addEventListener("submit", async ev => {
   ev.preventDefault();
-  const btn = $("#run");
+  const btn = $("#run"), dry = $("#dry").checked;
   btn.disabled = true;
-  const dry = $("#dry").checked;
-  setStatus(dry ? "Считаю…" : "Агенты работают и спорят. Это может занять около минуты…");
+  showTab("session");
+  renderWaiting(dry);
+  setStatus(dry ? "> считаю…" : "> заседание идёт…");
   try {
     const rec = await api("/api/forecast", { ticker: $("#ticker").value, date: $("#date").value,
       dry_run: dry, fundamentals: $("#fund").checked });
-    renderForecast(rec);
-    showTab("forecast");
-    setStatus("Готово.");
+    renderSession(rec, true);
+    setStatus("> готово");
   } catch (e) {
     setStatus("");
-    $("#result").replaceChildren(h("div", { class: "notice bad", role: "alert" }, "Ошибка: " + e.message));
-    showTab("forecast");
+    MSG_INDEX = 0; ANIMATE = false;
+    $("#view-session").replaceChildren(h("ol", { class: "transcript" },
+      msg("qc", { c: "var(--down)", abbr: "!", name: "Ошибка" }, h("p", { role: "alert" }, e.message))));
   } finally { btn.disabled = false; }
 });
 
 (async function init() {
   $("#date").value = nextWeekday();
+  renderWelcome();
   try {
     CONFIG = await api("/api/config");
-    const notes = [];
-    if (!CONFIG.has_key) notes.push("ANTHROPIC_API_KEY не задан: доступен только режим «Без вызова модели».");
-    if (!CONFIG.sec_ready) notes.push("ARENA_SEC_USER_AGENT не задан: фундаментальные данные SEC недоступны.");
-    if (notes.length) $("#config-note").replaceChildren(h("div", { class: "notice info" }, notes.join(" ")));
+    const pill = (on, text) => h("span", { class: "pill" + (on ? " on" : "") }, h("i"), text);
+    $("#env").replaceChildren(pill(CONFIG.has_key, CONFIG.has_key ? "API-ключ задан" : "API-ключа нет"),
+      pill(CONFIG.sec_ready, CONFIG.sec_ready ? "SEC готов" : "SEC не настроен"),
+      h("span", { class: "pill" }, CONFIG.model));
   } catch (e) { setStatus("Не удалось получить настройки: " + e.message); }
 })();
 </script>

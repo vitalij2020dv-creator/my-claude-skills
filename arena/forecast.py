@@ -110,6 +110,15 @@ def _position(result: dict) -> dict:
     return {"score": result.get("score"), "low": result.get("low"), "high": result.get("high")}
 
 
+def _snapshot(result: dict) -> dict:
+    """Полная запись хода агента в раунде: позиция, аргументы и замечания ОТК.
+    Нужна, чтобы показать спор как диалог и не терять нарушения первого раунда."""
+    return {**_position(result), "reasoning": result.get("reasoning", ""),
+            "past_effect": result.get("past_effect", ""), "cited": result.get("cited", []),
+            "violations": result.get("violations", []), "included": result.get("included", False),
+            "attempts": result.get("attempts", 0)}
+
+
 def _run_checked(agent_name: str, ticker, as_of, horizon, facts, history, client,
                  dry_run, close, baseline, debate: dict | None = None) -> dict:
     agent = load_agent(agent_name)
@@ -154,7 +163,7 @@ def run_debate(results: dict, ticker, as_of, horizon, context, histories, client
     """Раунд спора (Q34). Меняет results на месте. Возвращает число выполненных раундов."""
     active = [g for g, r in results.items() if r["included"]]
     for g in results:
-        results[g]["round1"] = _position(results[g])
+        results[g]["round1"] = _snapshot(results[g])
     if DEBATE_ROUNDS < 2 or len(active) < 2:
         return 1
 
@@ -162,7 +171,8 @@ def run_debate(results: dict, ticker, as_of, horizon, context, histories, client
     for g in active:
         others = [{"agent": h, **_position(results[h]), "reasoning": results[h]["reasoning"]}
                   for h in active if h != g]
-        debate = {"round": 2, "own_round1": results[g]["round1"], "others": others}
+        own = {**_position(results[g]), "reasoning": results[g]["reasoning"]}
+        debate = {"round": 2, "own_round1": own, "others": others}
         futures[g] = pool.submit(_run_checked, g, ticker, as_of, horizon, context[g],
                                  histories[g], client, dry_run, close, baseline, debate)
     for g, future in futures.items():
@@ -170,16 +180,24 @@ def run_debate(results: dict, ticker, as_of, horizon, context, histories, client
         round1 = results[g]["round1"]
         if second["included"]:
             second["round1"] = round1
+            second["debated"] = True
             results[g] = second
         else:  # второй раунд не прошёл ОТК — остаётся позиция первого раунда
+            results[g]["debated"] = True
             results[g]["debate_failed"] = True
+            results[g]["round2_rejected"] = {
+                **_position(second), "reasoning": second.get("reasoning", ""),
+                "violations": second["violations"], "attempts": second["attempts"]}
     return DEBATE_ROUNDS
 
 
 def aggregate(results: dict, close: float, sigma: float, horizon: int) -> dict:
     included = [r for r in results.values() if r["included"]]
     missing = [g for g, r in results.items() if not r["included"]]
-    blocked = any(qc.has_critical(r["violations"]) for r in results.values())
+    # Критичное нарушение блокирует вердикт в любом раунде, в том числе в отклонённом ответе спора
+    blocked = any(qc.has_critical(r["violations"])
+                  or qc.has_critical(r.get("round2_rejected", {}).get("violations", []))
+                  for r in results.values())
 
     if included:
         score = statistics.mean(r["score"] for r in included)

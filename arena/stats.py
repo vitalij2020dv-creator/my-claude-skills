@@ -10,6 +10,17 @@ from .config import (ACCURACY_THRESHOLD, MIN_SAMPLE, ROLLING_WINDOW,
                      VIOLATION_PENALTY_CAP, VIOLATION_PENALTY_PER)
 
 
+def all_violations(agent_result: dict) -> list[dict]:
+    """Нарушения агента за оба раунда (Q23), без двойного счёта.
+    Если спора не было, текущие нарушения и есть нарушения первого раунда."""
+    found = list(agent_result.get("violations", []))
+    if "round2_rejected" in agent_result:      # текущая запись — раунд 1, плюс отклонённый раунд 2
+        found += agent_result["round2_rejected"].get("violations", [])
+    elif agent_result.get("debated"):          # текущая запись — раунд 2, плюс раунд 1
+        found += agent_result.get("round1", {}).get("violations", [])
+    return found
+
+
 def agent_rating(records: list[dict], agent: str, horizon: int,
                  window: int = ROLLING_WINDOW) -> dict:
     scored = [r for r in records
@@ -27,7 +38,7 @@ def agent_rating(records: list[dict], agent: str, horizon: int,
 
     hits = sum(bool(r["outcome"]["hit_agent"].get(agent)) for r in scored)
     base_hits = sum(bool(r["outcome"]["hit_baseline"]) for r in scored)
-    violations = sum(len(r["agents"][agent].get("violations", [])) for r in scored)
+    violations = sum(len(all_violations(r["agents"][agent])) for r in scored)
     accuracy = hits / n
     baseline = base_hits / n
     penalty = min(VIOLATION_PENALTY_CAP, VIOLATION_PENALTY_PER * violations)
