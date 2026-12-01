@@ -39,11 +39,11 @@ from .config import DATA_DIR, ROOT
 
 USER_AGENT = "ArenaResearch/0.1 (personal research tool)"
 MAX_BYTES = 3_000_000
-MAX_REQUESTS = 24          # на один прогноз, включая robots.txt (сайт компании + ленты)
+MAX_REQUESTS = 50          # на один прогноз, включая robots.txt (сайт компании + ленты)
 MAX_ITEMS = 6              # сколько материалов агент читает целиком
 LOOKBACK_DAYS = 120        # материалы сайта компании старше этого срока не берём
 EXTRA_LOOKBACK_DAYS = 30   # сторонние новости: только последние 30 дней
-MAX_TOTAL = 12             # всего материалов агенту
+MAX_TOTAL = 16             # всего материалов агенту
 MAX_PER_EXTRA = 4          # не больше стольких из одного стороннего источника
 TEXT_CHARS = 1500          # сколько текста материала передаём агенту
 SOURCES_FILE = ROOT / "sources.json"
@@ -417,7 +417,7 @@ class HttpFetcher:
                  delay: float = 0.4):
         self.cache_dir = Path(cache_dir) if cache_dir else DATA_DIR / "cache" / "news"
         self.max_requests = max_requests
-        self.delay = delay
+        self.delay = min(delay, 0.25)
         self.requests = 0
         self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
 
@@ -485,8 +485,26 @@ def _is_feed(text: str) -> bool:
 
 SOURCE_LABELS = {"site": "сайт компании", "sec": "SEC 8-K", "yahoo": "Yahoo Finance",
                  "google": "Google News", "gdelt": "GDELT", "rbc": "РБК", "seekingalpha": "Seeking Alpha",
-                 "bing": "Bing News"}
-EXTRA_SOURCES = ("sec", "yahoo", "seekingalpha", "google", "bing", "gdelt", "rbc")
+                 "bing": "Bing News", "yahoo_rss": "Yahoo Finance RSS", "nasdaq": "Nasdaq",
+                 "business_rss": "деловые ленты"}
+EXTRA_SOURCES = ("sec", "yahoo", "yahoo_rss", "nasdaq", "seekingalpha", "google", "bing", "gdelt",
+                 "business_rss", "rbc")
+YAHOO_RSS = "https://feeds.finance.yahoo.com/rss/2.0/headline?s={symbol}&region={region}&lang=en-{region}"
+NASDAQ_RSS = "https://www.nasdaq.com/feed/rssoutbound?symbol={symbol}"
+# Общие деловые ленты: берём только материалы, где упомянута компания
+BUSINESS_FEEDS = {
+    "CNBC": "https://www.cnbc.com/id/10001147/device/rss/rss.html",
+    "MarketWatch": "https://feeds.marketwatch.com/marketwatch/topstories/",
+    "Investing.com": "https://www.investing.com/rss/news.rss",
+    "PR Newswire": "https://www.prnewswire.com/rss/news-releases-list.rss",
+    "Financial Post": "https://financialpost.com/feed",
+    "The Globe and Mail": "https://www.theglobeandmail.com/arc/outboundfeeds/rss/category/business/",
+    "Seeking Alpha · новости рынка": "https://seekingalpha.com/market_currents.xml",
+}
+
+
+class NotApplicable(Exception):
+    """Источник не подходит для этой бумаги (например, только для США)."""
 BING_RSS = "https://www.bing.com/news/search?q={q}&format=rss&setlang=en&cc={cc}"
 SEEKING_ALPHA_RSS = "https://seekingalpha.com/api/sa/combined/{symbol}.xml"
 RBC_SEARCH = "https://www.rbc.ru/search/ajax/?project=rbcnews&query={q}&dateFrom={start}&dateTo={end}"
@@ -620,8 +638,8 @@ def items_from_rbc_search(data: dict) -> list[dict]:
     return out
 
 
-def items_from_rbc_rss(feed_items: list[dict], names: list[str]) -> list[dict]:
-    """Общая лента РБК: оставляем только материалы, где упомянута компания."""
+def filter_by_names(feed_items: list[dict], names: list[str], source: str) -> list[dict]:
+    """Общая лента: оставляем только материалы, где компания упомянута отдельным словом."""
     patterns = [re.compile(r"(?<![0-9A-Za-zА-Яа-яЁё])" + re.escape(n) + r"(?![0-9A-Za-zА-Яа-яЁё])", re.I)
                 for n in names if n and len(n) >= 3]
     out = []
@@ -629,8 +647,19 @@ def items_from_rbc_rss(feed_items: list[dict], names: list[str]) -> list[dict]:
         haystack = f"{i['title']} {i.get('summary', '')}"
         if any(p.search(haystack) for p in patterns):
             out.append({"title": i["title"], "url": i["url"], "date": i["date"],
-                        "summary": i.get("summary", "")[:TEXT_CHARS], "source": "РБК · лента"})
+                        "summary": i.get("summary", "")[:TEXT_CHARS], "source": source})
     return out
+
+
+def items_from_rbc_rss(feed_items: list[dict], names: list[str]) -> list[dict]:
+    """Общая лента РБК: оставляем только материалы, где упомянута компания."""
+    return filter_by_names(feed_items, names, "РБК · лента")
+
+
+def items_from_feed(feed_items: list[dict], source: str) -> list[dict]:
+    """Лента по тикеру (Yahoo RSS, Nasdaq): всё про бумагу, фильтр не нужен."""
+    return [{"title": i["title"], "url": i["url"], "date": i["date"], "summary": i.get("summary", "")[:400],
+             "source": source + (f" · {i['publisher']}" if i.get("publisher") else "")} for i in feed_items]
 
 
 def items_from_sec(data: dict, cik: str) -> list[dict]:
@@ -789,6 +818,28 @@ class NewsProvider:
             url = ("https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=50"
                    f"&sort=datedesc&query={q}&startdatetime={start}&enddatetime={end}")
             return items_from_gdelt(json.loads(self.fetcher.get(url)))
+        if key == "yahoo_rss":
+            canada = ticker.upper().endswith((".TO", ".V", ".CN", ".NE"))
+            url = YAHOO_RSS.format(symbol=urllib.parse.quote(ticker), region="CA" if canada else "US")
+            return items_from_feed(parse_feed(self.fetcher.get(url)), "Yahoo Finance RSS")
+        if key == "nasdaq":
+            if "." in ticker:
+                raise NotApplicable("лента Nasdaq — только для бумаг США")
+            return items_from_feed(parse_feed(self.fetcher.get(NASDAQ_RSS.format(symbol=ticker))), "Nasdaq")
+        if key == "business_rss":
+            conf = self.sources.get(ticker.upper(), {})
+            names = [name, conf.get("name_ru")]
+            found, failed = [], []
+            for label, url in BUSINESS_FEEDS.items():
+                try:
+                    found += filter_by_names(parse_feed(self.fetcher.get(url)), names, label)
+                except Exception as exc:  # одна лента не ответила — читаем остальные
+                    failed.append(f"{label}: {exc}")
+            if failed:
+                self.last_report.setdefault("errors", []).extend(failed[:3])
+            if len(failed) == len(BUSINESS_FEEDS):
+                raise OSError("ни одна деловая лента не ответила")
+            return found
         if key == "bing":
             canada = ticker.upper().endswith((".TO", ".V", ".CN", ".NE"))
             url = BING_RSS.format(q=urllib.parse.quote(f'"{name}" stock'), cc="ca" if canada else "us")
@@ -843,6 +894,8 @@ class NewsProvider:
                 fresh = [i for i in items if i["date"] and oldest <= i["date"] <= as_of]
                 entry.update(count=len(fresh), future=sum(1 for i in items if i["date"] and i["date"] > as_of))
                 extra += fresh
+            except NotApplicable as exc:
+                entry.update(status="не применимо", error=str(exc))
             except Exception as exc:
                 missing = "ARENA_SEC_USER_AGENT" in str(exc)
                 entry.update(status="не настроен" if missing else "ошибка", error=str(exc))

@@ -88,7 +88,8 @@ def test_dry_run_without_news_data_is_incomplete_not_neutral(prices, journal, ta
     assert rec["verdict"]["complete"] is False
     assert rec["verdict"]["label"] == "неполный"
     assert rec["verdict"]["recommendation"] is None
-    assert {"fundamental", "news", "trading", "macro"} <= set(rec["verdict"]["missing_groups"])
+    assert {"fundamental", "news", "macro"} <= set(rec["verdict"]["missing_groups"])
+    assert rec["agents"]["trading"]["included"] is True   # объёмы считаются из котировок всегда
     assert rec["agents"]["technical"]["included"] is True
 
 
@@ -206,5 +207,5 @@ def test_score_pending_fills_outcome_after_session(prices, journal, target):
     saved = journal.get("ABC", target)
     assert saved["outcome"]["close"] == 101.2
     # Агенты с данными (технический и сектор по индексам) попадают в исходы; без данных — нет
-    assert set(saved["outcome"]["hit_agent"]) == {"technical", "sector"}
+    assert set(saved["outcome"]["hit_agent"]) == {"technical", "sector", "trading"}
     assert set(AGENTS) >= set(saved["outcome"]["hit_agent"])

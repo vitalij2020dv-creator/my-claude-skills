@@ -100,10 +100,14 @@ def do_forecast(app: App, body: dict) -> dict:
     if body.get("macro"):
         from .macro import MacroProvider
         macro = MacroProvider()
+    extended = {}
+    if body.get("extended"):
+        from .cli import _extended
+        extended = _extended(True)
     client = None if dry_run else _make_client()
     return fc.run_forecast(ticker, target, make_source(app.prices), app.journal,
                            client=client, dry_run=dry_run, fundamentals=fundamentals, news=news,
-                           macro=macro)
+                           macro=macro, **extended)
 
 
 def make_handler(app: App):

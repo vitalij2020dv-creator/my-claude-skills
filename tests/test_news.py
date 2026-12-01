@@ -209,10 +209,10 @@ def test_real_mode_pipeline_with_fake_model(tmp_path):
         assert payload["reference"]["close"] == round(rec["close_as_of"], 4)
         assert "Общие правила для всех агентов" in call["system"]
     included = [n for n, r in rec["agents"].items() if r["included"]]
-    assert sorted(included) == ["news", "sector", "technical"]
+    assert sorted(included) == ["news", "sector", "technical", "trading"]
     assert rec["debate_rounds"] == 2 and not rec["verdict"]["blocked"]
-    # 3 агента × 2 раунда × (ответ агента + проверка логики ОТК)
-    assert len(client.calls) == 12
+    # 4 агента × 2 раунда × (ответ агента + проверка логики ОТК)
+    assert len(client.calls) == 16
 
 
 # ---------- сторонние бесплатные источники ----------

@@ -149,6 +149,7 @@
       <label><input type="checkbox" id="dry" checked> без вызова модели (бесплатно, проверка)</label>
       <label><input type="checkbox" id="news" checked> новости с сайта компании</label>
       <label><input type="checkbox" id="macro" checked> сырьё и макро</label>
+      <label><input type="checkbox" id="extended" checked> расширенные данные</label>
       <label><input type="checkbox" id="fund"> данные SEC</label>
     </div>
     <button class="go" id="run" type="submit">Открыть заседание</button>
@@ -308,6 +309,20 @@ function newsReads(rec) {
     (src.errors || []).length ? h("div", { class: "muted" }, "Проблемы: " + src.errors.slice(0, 3).join("; ")) : null);
 }
 
+/* состояние источников для «Торговли», «Рынка и сектора», «Фундаменталиста» (отчёт загрузчика) */
+function dataReads(rec, name) {
+  const src = (rec.data_sources || {})[name];
+  if (!src || !src.by_source) return null;
+  const chips = Object.values(src.by_source).map(b => h("span", { class: "chip", title: b.error || "",
+    style: `color:${b.status === "ok" ? (b.count ? "var(--up)" : "var(--muted)") :
+      ["пропущено", "не применимо", "нет данных"].includes(b.status) ? "var(--muted)" : "var(--down)"}` },
+    b.status === "ok" ? `${b.label}: ${b.count}` : `${b.label}: ${b.status}`));
+  const notes = Object.values(src.by_source).filter(b => b.status !== "ok" && b.error).map(b => `${b.label}: ${b.error}`);
+  return h("details", { class: "reads" }, h("summary", {}, "Источники данных"),
+    h("div", { class: "chips" }, chips),
+    notes.length ? h("div", { class: "muted" }, notes.slice(0, 4).join("; ")) : null);
+}
+
 /* откуда агент «Макро» взял данные (отчёт загрузчика, не модели) */
 function macroReads(rec) {
   const src = rec.macro_source;
@@ -348,7 +363,7 @@ function transcript(rec) {
         "Ни на сайте компании, ни в других источниках не нашлось материалов с датой до даты прогноза." :
         "Нет данных: источник для этой группы пока не подключён.";
       items.push(msg("absent", agentWho(name, "не участвует"), h("p", { class: "past" }, why),
-        name === "news" ? newsReads(rec) : name === "macro" ? macroReads(rec) : null));
+        name === "news" ? newsReads(rec) : name === "macro" ? macroReads(rec) : dataReads(rec, name)));
       continue;
     }
     items.push(msg("agent", agentWho(name, "раунд 1"),
@@ -358,7 +373,7 @@ function transcript(rec) {
         (r1.reasoning ? h("p", {}, r1.reasoning) : null),
       r1.past_effect ? h("p", { class: "past" }, "Как было в прошлом: " + r1.past_effect) : null,
       facts(r1.cited),
-      name === "news" ? newsReads(rec) : name === "macro" ? macroReads(rec) : null));
+      name === "news" ? newsReads(rec) : name === "macro" ? macroReads(rec) : dataReads(rec, name)));
     if (r1.violations && r1.violations.length) {
       items.push(qcMsg(r1.violations, r1.included ?
         (r1.attempts > 1 ? `Агент исправил ответ со ${r1.attempts}-й попытки и допущен.` : "Замечание учтено, агент допущен.") :
@@ -585,7 +600,7 @@ $("#form").addEventListener("submit", async ev => {
   try {
     const rec = await api("/api/forecast", { ticker: $("#ticker").value, date: $("#date").value,
       dry_run: dry, fundamentals: $("#fund").checked, news: $("#news").checked,
-      macro: $("#macro").checked });
+      macro: $("#macro").checked, extended: $("#extended").checked });
     renderSession(rec, true);
     setStatus("> готово");
   } catch (e) {

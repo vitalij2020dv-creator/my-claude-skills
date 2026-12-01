@@ -21,6 +21,7 @@ from datetime import date, timedelta
 
 from . import qc
 from .agents import load_agent, logic_check, run_agent_once
+from .indicators import technical_extra, volume_facts
 from .config import (AGENTS, CORRIDOR_Z, DEBATE_ROUNDS, ENABLE_LOGIC_QC, INDEXES,
                      MAX_AGENT_ATTEMPTS, MAX_HORIZON, REVIEW_SAMPLE_RATE, VERDICT_LEVEL,
                      VOL_LOOKBACK)
@@ -66,6 +67,7 @@ def technical_facts(bars, as_of: date) -> dict:
     sigma = daily_sigma(bars)
     if sigma is not None:
         facts["volatility_daily"] = _fact(sigma, as_of)
+    facts.update(technical_extra(bars))   # RSI, MACD, Боллинджер, ATR, SMA50/200, годовые экстремумы
     return facts
 
 
@@ -79,17 +81,30 @@ def index_facts(label: str, bars, as_of: date) -> dict:
     return facts
 
 
+def _safe(label: str, func):
+    """Вызов поставщика данных: сбой одного не останавливает прогноз, причина видна в консоли."""
+    try:
+        return func()
+    except Exception as exc:
+        print(f"Предупреждение: {label} недоступны: {exc}", file=sys.stderr)
+        return {}
+
+
 def build_context(bars, as_of: date, source, start: date, ticker: str = "",
-                  fundamentals=None, news=None, macro=None) -> dict:
+                  fundamentals=None, news=None, macro=None, trading=None, market=None,
+                  yahoo_fundamentals=None) -> dict:
     """Факты по группам агентов. Группы без источника остаются пустыми (нет данных)."""
     context = {group: {} for group in AGENTS}
     context["technical"] = technical_facts(bars, as_of)
+    # объёмы считаются из котировок всегда; внешние данные торговли — если включены
+    context["trading"] = (_safe("данные торговли", lambda: trading.facts(ticker, as_of, bars))
+                          if trading is not None else volume_facts(bars)) or volume_facts(bars)
     if fundamentals is not None:
-        try:
-            context["fundamental"] = fundamentals.facts(ticker, as_of)
-        except Exception as exc:  # сеть, неизвестный тикер: группа остаётся без данных, но видно почему
-            print(f"Предупреждение: фундаментальные данные {ticker} недоступны: {exc}",
-                  file=sys.stderr)
+        context["fundamental"].update(_safe(f"фундаментальные данные SEC {ticker}",
+                                            lambda: fundamentals.facts(ticker, as_of)))
+    if yahoo_fundamentals is not None:
+        context["fundamental"].update(_safe(f"отчёты и аналитики Yahoo {ticker}",
+                                            lambda: yahoo_fundamentals.facts(ticker, as_of)))
     if macro is not None:
         try:
             context["macro"] = macro.facts(as_of, source, start)
@@ -109,6 +124,8 @@ def build_context(bars, as_of: date, source, start: date, ticker: str = "",
         index_bars = source.bars(index, start, as_of)
         if index_bars:
             sector.update(index_facts(label, index_bars, as_of))
+    if market is not None:
+        sector.update(_safe("индексы и ETF отрасли", lambda: market.facts(ticker, bars, as_of, source, start)))
     context["sector"] = sector
     return context
 
@@ -273,7 +290,7 @@ def _needs_review(ticker: str, target: date, verdict: dict) -> bool:
 
 def run_forecast(ticker: str, target: date, source, journal: Journal, client=None,
                  dry_run: bool = False, debate: bool = True, fundamentals=None,
-                 news=None, macro=None) -> dict:
+                 news=None, macro=None, trading=None, market=None, yahoo_fundamentals=None) -> dict:
     ticker = ticker.upper()
     if target.weekday() >= 5:
         raise ValueError(f"{target} — выходной день")
@@ -295,7 +312,8 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
         raise ValueError(f"в данных {ticker} пустые значения цены или волатильности")
     base_low, base_high = corridor(close, sigma, horizon)
     baseline = (base_low, base_high)
-    context = build_context(bars, as_of, source, start, ticker, fundamentals, news, macro)
+    context = build_context(bars, as_of, source, start, ticker, fundamentals, news, macro,
+                            trading, market, yahoo_fundamentals)
     records = journal.records()
     histories = {name: _own_history(records, name) for name in AGENTS}
 
@@ -324,6 +342,9 @@ def run_forecast(ticker: str, target: date, source, journal: Journal, client=Non
         "dry_run": dry_run,
         "news_source": getattr(news, "last_report", None) if news is not None else None,
         "macro_source": getattr(macro, "last_report", None) if macro is not None else None,
+        "data_sources": {name: getattr(p, "last_report", None) for name, p in
+                         (("trading", trading), ("sector", market), ("fundamental", yahoo_fundamentals))
+                         if p is not None},
         "needs_review": _needs_review(ticker, target, verdict),
         "outcome": None,
     }
