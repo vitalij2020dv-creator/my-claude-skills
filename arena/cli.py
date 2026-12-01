@@ -4,6 +4,7 @@
   python run.py score [--ticker AAPL] [--prices ...]
   python run.py report [--ticker AAPL]
   python run.py backtest AAPL --start 2026-01-05 --end 2026-03-31 --every 5 [--dry-run]
+  python run.py serve [--port 8000]        # сайт: http://127.0.0.1:8000
 """
 
 import argparse
@@ -121,6 +122,12 @@ def cmd_backtest(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    from .web import serve
+    serve(args.port, args.prices)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="arena", description="Платформа анализа акций")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -150,6 +157,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--dry-run", action="store_true")
     b.add_argument("--prices", default="yahoo")
     b.set_defaults(func=cmd_backtest)
+    v = sub.add_parser("serve", help="запустить сайт платформы на этом компьютере")
+    v.add_argument("--port", type=int, default=8000)
+    v.add_argument("--prices", default="yahoo", help="yahoo или csv:/папка")
+    v.set_defaults(func=cmd_serve)
     return parser
 
 

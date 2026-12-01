@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Арена агентов</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --text: #16181d; --muted: #566070; --line: #dde1e8;
+    --accent: #2457d6; --accent-ink: #ffffff;
+    --ok: #146c43; --ok-bg: #e3f4ec; --warn: #8a5300; --warn-bg: #fdf0d9;
+    --bad: #a4251c; --bad-bg: #fbe5e3; --neutral-bg: #eceff4;
+    --bar-base: #8b93a1; --bar-agent: #2457d6; --bar-final: #146c43; --bar-actual: #b36200;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1014; --panel: #171a21; --text: #e8eaef; --muted: #98a2b3; --line: #2a2f3a;
+      --accent: #7aa2ff; --accent-ink: #0e1014;
+      --ok: #55c78f; --ok-bg: #12271e; --warn: #e6aa55; --warn-bg: #2b2112;
+      --bad: #ff8077; --bad-bg: #2f1715; --neutral-bg: #222733;
+      --bar-base: #7c8496; --bar-agent: #7aa2ff; --bar-final: #55c78f; --bar-actual: #e6aa55;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px 48px; }
+  header { padding: 20px 0 12px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  h3 { font-size: 15px; margin: 0; }
+  .muted { color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px; margin-bottom: 16px; }
+  form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    align-items: end; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=date] { font: inherit; padding: 9px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text); }
+  .check input { margin-top: 3px; }
+  .checks { grid-column: 1 / -1; display: flex; gap: 8px 24px; flex-wrap: wrap; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; padding: 9px 14px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+    font-weight: 600; }
+  button:disabled { opacity: .55; cursor: progress; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .tabs { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }
+  .tabs button[aria-selected=true] { background: var(--accent); color: var(--accent-ink);
+    border-color: var(--accent); }
+  .notice { padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 8px 0; }
+  .notice.warn { background: var(--warn-bg); color: var(--warn); }
+  .notice.bad { background: var(--bad-bg); color: var(--bad); }
+  .notice.info { background: var(--neutral-bg); color: var(--text); }
+  .verdict { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .big { font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
+  .kv { font-size: 13px; color: var(--muted); }
+  .chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px;
+    font-weight: 600; background: var(--neutral-bg); color: var(--text); white-space: nowrap; }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .chip.warn { background: var(--warn-bg); color: var(--warn); }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--panel); }
+  .card.off { opacity: .8; }
+  .card header { padding: 0 0 8px; display: flex; justify-content: space-between; gap: 8px;
+    align-items: flex-start; }
+  .card p { margin: 6px 0; font-size: 14px; }
+  .meter { height: 8px; background: var(--neutral-bg); border-radius: 4px; position: relative;
+    margin: 6px 0; }
+  .meter i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .meter b { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: var(--muted); }
+  ul.plain { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.click { cursor: pointer; }
+  tr.click:hover { background: var(--neutral-bg); }
+  .scroll { overflow-x: auto; }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { fill: var(--text); font: 11px system-ui, sans-serif; }
+  svg .m { fill: var(--muted); }
+  svg .grid { stroke: var(--line); stroke-width: 1; }
+  .bar-base { fill: var(--bar-base); } .bar-agent { fill: var(--bar-agent); }
+  .bar-final { fill: var(--bar-final); } .bar-actual { fill: var(--bar-actual); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px;
+    border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  [hidden] { display: none !important; }
+  @media (max-width: 520px) { .big { font-size: 24px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Арена агентов</h1>
+    <div class="muted">Шесть агентов спорят о минимальной и максимальной цене акции на выбранную дату. ОТК проверяет их работу, а рейтинг показывает, кто оказался прав.</div>
+  </header>
+
+  <section class="panel" aria-labelledby="form-title">
+    <h2 id="form-title">Новый прогноз</h2>
+    <form id="form">
+      <label>Тикер
+        <input type="text" id="ticker" value="ORCL" maxlength="12" autocomplete="off" required>
+      </label>
+      <label>Дата прогноза
+        <input type="date" id="date" required>
+      </label>
+      <button class="primary" id="run" type="submit">Запустить прогноз</button>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="dry" checked>
+          <span>Без вызова модели: бесплатно, только проверка работы. Мнения агентов равны базовому коридору.</span></label>
+        <label class="check"><input type="checkbox" id="fund">
+          <span>Фундаментальные данные SEC (компании США)</span></label>
+      </div>
+    </form>
+    <div id="status" role="status" aria-live="polite" class="muted" style="margin-top:8px"></div>
+    <div id="config-note"></div>
+  </section>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-forecast" aria-selected="true">Прогноз</button>
+    <button role="tab" id="tab-rating" aria-selected="false">Рейтинг агентов</button>
+    <button role="tab" id="tab-history" aria-selected="false">История</button>
+  </div>
+
+  <section id="view-forecast">
+    <div id="result">
+      <div class="panel muted">Введите тикер и дату и нажмите «Запустить прогноз». Результат появится здесь.</div>
+    </div>
+    <details class="panel">
+      <summary>Как это работает</summary>
+      <ol>
+        <li><b>Раунд 1.</b> Каждый агент по своим данным предлагает минимум и максимум цены дня.</li>
+        <li><b>ОТК</b> проверяет факты, даты и логику. Нарушитель получает один шанс исправиться, затем отстраняется. Ссылка на данные из будущего или выдуманный факт блокирует весь вердикт.</li>
+        <li><b>Раунд 2: спор.</b> Агенты видят позиции других и могут пересмотреть свою.</li>
+        <li><b>Итог.</b> Минимум и максимум — медианы предложений допущенных агентов.</li>
+        <li><b>После торгов</b> кнопка «Сверить с фактом» записывает реальную цену. Заслуга по каждой границе достаётся агенту, который был ближе всех к реальному минимуму и максимуму дня.</li>
+      </ol>
+      <p class="muted">Это инструмент для исследования, а не инвестиционный совет. Точно угадать границы цены на день трудно, и статистика покажет, превосходят ли агенты простой расчёт по волатильности.</p>
+    </details>
+  </section>
+
+  <section id="view-rating" hidden></section>
+  <section id="view-history" hidden></section>
+</div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const SVGNS = "http://www.w3.org/2000/svg";
+let CONFIG = { agents: {}, threshold: 0.8 };
+
+// Все данные от модели вставляются только как текст (textContent), не как HTML.
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+function s(tag, attrs, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  for (const kid of kids) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+const fmt = n => (n == null ? "—" : Number(n).toFixed(2));
+const pct = n => (n == null ? "—" : Math.round(n * 100) + "%");
+const sign = n => (n == null ? "—" : (n >= 0 ? "+" : "") + Number(n).toFixed(2));
+
+async function api(path, body) {
+  const opts = body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({ error: "ответ сервера не разобран" }));
+  if (!r.ok) throw new Error(data.error || ("ошибка " + r.status));
+  return data;
+}
+
+function nextWeekday() {
+  const d = new Date();
+  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
+  return d.toISOString().slice(0, 10);
+}
+
+/* ---------- вердикт ---------- */
+function labelClass(label) {
+  if (label === "бычий") return "ok";
+  if (label === "медвежий" || label.startsWith("заблокирован")) return "bad";
+  if (label === "неполный") return "warn";
+  return "";
+}
+
+/* ---------- график коридоров ---------- */
+function chart(rec) {
+  const rows = [{ label: "Базовый расчёт", lo: rec.baseline.low, hi: rec.baseline.high, cls: "bar-base" }];
+  for (const [name, r] of Object.entries(rec.agents)) {
+    if (r.included) rows.push({ label: name, lo: r.low, hi: r.high, cls: "bar-agent", r1: r.round1 });
+  }
+  rows.push({ label: "Итог (медиана)", lo: rec.verdict.low, hi: rec.verdict.high, cls: "bar-final" });
+  const o = rec.outcome;
+  if (o && o.day_low != null) rows.push({ label: "Факт дня", lo: o.day_low, hi: o.day_high, cls: "bar-actual" });
+
+  // в масштаб входят и позиции до спора, чтобы пунктир не выходил за поле графика
+  const values = rows.flatMap(r => [r.lo, r.hi].concat(r.r1 ? [r.r1.low, r.r1.high] : []))
+    .concat([rec.close_as_of]);
+  if (o) values.push(o.close);
+  let min = Math.min(...values), max = Math.max(...values);
+  const pad = (max - min) * 0.06 || 1;
+  min -= pad; max += pad;
+
+  const W = 720, L = 128, R = 600, top = 26, rowH = 30, H = top + rows.length * rowH + 8;
+  const x = v => L + (v - min) / (max - min) * (R - L);
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": "Диапазоны цены по агентам, итог и факт" });
+  for (let i = 0; i <= 4; i++) {
+    const v = min + (max - min) * i / 4, gx = x(v);
+    svg.append(s("line", { x1: gx, x2: gx, y1: top - 6, y2: H - 4, class: "grid" }));
+    svg.append(s("text", { x: gx, y: 12, "text-anchor": "middle", class: "m" }, v.toFixed(1)));
+  }
+  rows.forEach((r, i) => {
+    const y = top + i * rowH, mid = y + rowH / 2;
+    svg.append(s("text", { x: 0, y: mid + 4 }, r.label));
+    if (r.r1 && (r.r1.low !== r.lo || r.r1.high !== r.hi)) {
+      svg.append(s("line", { x1: x(r.r1.low), x2: x(r.r1.high), y1: mid, y2: mid,
+        stroke: "var(--muted)", "stroke-width": 2, "stroke-dasharray": "3 3" }));
+    }
+    svg.append(s("rect", { x: x(r.lo), y: mid - 6, width: Math.max(2, x(r.hi) - x(r.lo)),
+      height: 12, rx: 3, class: r.cls }));
+    svg.append(s("text", { x: R + 8, y: mid + 4, class: "m" }, `${fmt(r.lo)} – ${fmt(r.hi)}`));
+  });
+  const cx = x(rec.close_as_of);
+  svg.append(s("line", { x1: cx, x2: cx, y1: top - 4, y2: H - 4, stroke: "var(--text)",
+    "stroke-width": 1.5, "stroke-dasharray": "4 3" }));
+  if (o) {
+    const ax = x(o.close);
+    svg.append(s("line", { x1: ax, x2: ax, y1: top - 4, y2: H - 4, stroke: "var(--bar-actual)",
+      "stroke-width": 2 }));
+  }
+  const legend = h("div", { class: "legend" },
+    h("span", { style: "--c:var(--bar-base)" }, "Базовый расчёт"),
+    h("span", { style: "--c:var(--bar-agent)" }, "Агенты после спора (пунктир: позиция до спора)"),
+    h("span", { style: "--c:var(--bar-final)" }, "Итог"),
+    h("span", { style: "--c:var(--text)" }, "Последняя цена закрытия"),
+    o ? h("span", { style: "--c:var(--bar-actual)" }, "Факт: цена закрытия и диапазон дня") : null);
+  return h("div", {}, svg, legend);
+}
+
+/* ---------- карточка агента ---------- */
+function agentCard(name, r) {
+  const included = !!r.included;
+  const status = included ? ["в вердикте", "ok"] :
+    (r.status === "нет данных" ? ["нет данных", ""] : ["исключён ОТК", "bad"]);
+  const changed = included && r.round1 && (r.round1.low !== r.low || r.round1.high !== r.high);
+  const body = [];
+  if (included) {
+    const v = Math.max(-1, Math.min(1, r.score || 0));
+    const fill = h("i", { style: `background:var(--${v >= 0 ? "ok" : "bad"});` +
+      (v >= 0 ? `left:50%;width:${v * 50}%` : `right:50%;width:${-v * 50}%`) });
+    body.push(h("div", { class: "kv" }, `Оценка ${sign(r.score)}  (от −1 вниз до +1 вверх)`),
+      h("div", { class: "meter", "aria-hidden": "true" }, h("b"), fill),
+      h("div", {}, h("b", {}, `${fmt(r.low)} – ${fmt(r.high)}`), "  ",
+        changed ? h("span", { class: "chip warn" }, "изменил позицию в споре") : null));
+    if (r.reasoning) body.push(h("p", {}, r.reasoning));
+    if (r.past_effect) body.push(h("p", { class: "muted" }, "Как было в прошлом: " + r.past_effect));
+    if (r.cited && r.cited.length) {
+      body.push(h("div", { class: "kv" }, "Опирается на: ",
+        r.cited.map(c => `${c.name} (${c.date})`).join(", ")));
+    }
+  } else if (r.status === "нет данных") {
+    body.push(h("p", { class: "muted" }, "Источник данных для этой группы пока не подключён."));
+  } else if (r.reasoning) {
+    body.push(h("p", { class: "muted" }, r.reasoning));
+  }
+  if (r.violations && r.violations.length) {
+    body.push(h("div", { class: "kv" }, "Замечания ОТК:"),
+      h("ul", { class: "plain" }, r.violations.map(v =>
+        h("li", {}, h("span", { class: "chip " + (v.severity === "critical" ? "bad" : "warn") },
+          v.severity === "critical" ? "критично" : "замечание"), " ", `${v.code}: ${v.detail}`))));
+  }
+  if (r.debate_failed) body.push(h("p", { class: "kv" }, "Ответ во втором раунде не прошёл ОТК, осталась позиция первого раунда."));
+  return h("article", { class: "card" + (included ? "" : " off") },
+    h("header", {}, h("div", {}, h("h3", {}, name), h("div", { class: "kv" }, CONFIG.agents[name] || "")),
+      h("span", { class: "chip " + status[1] }, status[0])),
+    ...body,
+    h("div", { class: "kv" }, `версия инструкции ${r.version}` + (r.attempts > 1 ? `, попыток: ${r.attempts}` : "")));
+}
+
+/* ---------- результат прогноза ---------- */
+function renderForecast(rec) {
+  const v = rec.verdict, o = rec.outcome;
+  const box = h("div", {});
+  const notes = [];
+  if (rec.dry_run) notes.push(h("div", { class: "notice info" },
+    "Тестовый режим: модель не вызывалась, позиции агентов равны базовому коридору. Для настоящего прогноза снимите галочку «Без вызова модели»."));
+  if (v.blocked) notes.push(h("div", { class: "notice bad" },
+    "ОТК заблокировал вердикт: найдено критичное нарушение (данные из будущего или выдуманный факт). Рекомендации нет."));
+  else if (!v.complete) notes.push(h("div", { class: "notice warn" },
+    "Вердикт неполный, рекомендации нет. Нет данных или исключены: " + v.missing_groups.join(", ") + "."));
+  if (rec.needs_review) notes.push(h("div", { class: "notice info" }, "Этот прогноз нужно проверить человеку."));
+  if (o) notes.push(h("div", { class: "notice " + (o.hit_verdict ? "info" : "warn") },
+    `Факт: закрытие ${fmt(o.close)}, диапазон дня ${fmt(o.day_low)} – ${fmt(o.day_high)}. ` +
+    (o.hit_verdict ? "Цена закрытия попала в итоговый коридор." : "Цена закрытия вышла за итоговый коридор.") +
+    ` Базовый расчёт ${o.hit_baseline ? "попал" : "не попал"}.`));
+
+  const credit = o && o.credit ? h("p", { class: "muted" },
+    "Кто оказался ближе всех к реальным границам дня: минимум — " +
+    (o.credit.low.join(", ") || "—") + "; максимум — " + (o.credit.high.join(", ") || "—") + ".") : null;
+
+  box.append(
+    h("section", { class: "panel" },
+      h("div", { class: "verdict" },
+        h("div", {}, h("div", { class: "kv" }, `${rec.ticker} на ${rec.target_date}`),
+          h("div", { class: "big" }, `${fmt(v.low)} – ${fmt(v.high)}`),
+          h("div", { class: "kv" }, "минимум – максимум цены дня")),
+        h("div", {}, h("div", { class: "kv" }, "Вердикт"),
+          h("div", {}, h("span", { class: "chip " + labelClass(v.label), style: "font-size:15px" }, v.label)),
+          h("div", { class: "kv" }, `средняя оценка ${sign(v.score)}`)),
+        h("div", { class: "kv" },
+          h("div", {}, `Последние данные: ${rec.as_of}, закрытие ${fmt(rec.close_as_of)}`),
+          h("div", {}, `Горизонт: ${rec.horizon} торг. дн.`),
+          h("div", {}, `Раундов спора: ${rec.debate_rounds}`),
+          h("div", {}, `Базовый коридор: ${fmt(rec.baseline.low)} – ${fmt(rec.baseline.high)}`))),
+      ...notes, credit),
+    h("section", { class: "panel" }, h("h2", {}, "Диапазоны по агентам"), chart(rec)),
+    h("section", { class: "panel" }, h("h2", {}, "Парламент агентов"),
+      h("div", { class: "grid" }, Object.entries(rec.agents).map(([n, r]) => agentCard(n, r)))));
+
+  if (!o) {
+    box.append(h("div", { class: "panel" },
+      h("button", { onclick: () => scoreNow(rec.ticker) }, "Сверить с фактом после торгов"),
+      h("span", { class: "muted" }, "  Работает, когда биржа уже закрылась по этой дате.")));
+  }
+  $("#result").replaceChildren(box);
+}
+
+/* ---------- рейтинг ---------- */
+async function loadRating() {
+  const box = $("#view-rating");
+  box.replaceChildren(h("div", { class: "muted" }, "Загрузка…"));
+  try {
+    const d = await api("/api/report");
+    const rows = d.ratings.map(r => h("tr", {},
+      h("td", {}, r.agent), h("td", { class: "num" }, r.horizon), h("td", { class: "num" }, r.n),
+      h("td", { class: "num" }, pct(r.accuracy)), h("td", { class: "num" }, pct(r.baseline)),
+      h("td", { class: "num" }, r.rating == null ? "—" : r.rating.toFixed(1)),
+      h("td", {}, h("span", { class: "chip " + (r.status.startsWith("НИЖЕ") ? "bad" :
+        r.status === "в норме" ? "ok" : "") }, r.status))));
+    const debate = d.debate.map(c => h("tr", {},
+      h("td", {}, c.agent), h("td", { class: "num" }, `${c.won} из ${c.total}`),
+      h("td", { class: "num" }, pct(c.share)), h("td", { class: "num" }, c.n), h("td", {}, c.status)));
+    box.replaceChildren(
+      h("div", { class: "panel" }, h("h2", {}, "Сводка"),
+        h("div", { class: "muted" }, `Прогнозов: ${d.total}, с фактом: ${d.scored}, на проверку человеком: ${d.needs_review}. ` +
+          `Порог: точность не ниже ${pct(d.threshold)} и выше базового расчёта.`),
+        h("p", {}, h("button", { onclick: () => scoreNow(null) }, "Сверить все прогнозы с фактом"))),
+      h("div", { class: "panel scroll" }, h("h2", {}, "Точность по горизонтам"),
+        rows.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Агент"), h("th", { class: "num" }, "Дней"),
+          h("th", { class: "num" }, "Прогнозов"), h("th", { class: "num" }, "Точность"),
+          h("th", { class: "num" }, "Базовый"), h("th", { class: "num" }, "Рейтинг"), h("th", {}, "Статус"))),
+          h("tbody", {}, rows)) : h("div", { class: "muted" }, "Пока нет прогнозов с известным фактом.")),
+      h("div", { class: "panel scroll" }, h("h2", {}, "Заслуги в споре"),
+        h("div", { class: "muted" }, "Доля границ (минимум и максимум), где агент оказался ближе всех к реальному значению дня. В порог не входит."),
+        debate.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Агент"), h("th", { class: "num" }, "Границ угадано"),
+          h("th", { class: "num" }, "Доля"), h("th", { class: "num" }, "Сессий"), h("th", {}, "Статус"))),
+          h("tbody", {}, debate)) : h("div", { class: "muted" }, "Пока нет данных.")));
+  } catch (e) { box.replaceChildren(h("div", { class: "notice bad", role: "alert" }, e.message)); }
+}
+
+/* ---------- история ---------- */
+async function loadHistory() {
+  const box = $("#view-history");
+  box.replaceChildren(h("div", { class: "muted" }, "Загрузка…"));
+  try {
+    const list = await api("/api/records");
+    if (!list.length) { box.replaceChildren(h("div", { class: "panel muted" }, "Пока нет прогнозов.")); return; }
+    box.replaceChildren(h("div", { class: "panel scroll" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Дата"), h("th", {}, "Тикер"), h("th", {}, "Вердикт"),
+        h("th", { class: "num" }, "Прогноз"), h("th", { class: "num" }, "Факт"))),
+      h("tbody", {}, list.map(r => h("tr", { class: "click", tabindex: "0",
+        onclick: () => openRecord(r.ticker, r.target_date),
+        onkeydown: e => { if (e.key === "Enter") openRecord(r.ticker, r.target_date); } },
+        h("td", {}, r.target_date), h("td", {}, r.ticker),
+        h("td", {}, h("span", { class: "chip " + labelClass(r.label) }, r.label), r.dry_run ? " (тест)" : ""),
+        h("td", { class: "num" }, `${fmt(r.low)} – ${fmt(r.high)}`),
+        h("td", { class: "num" }, r.outcome ? `${fmt(r.outcome.close)} ${r.outcome.hit_verdict ? "✓" : "✗"}` : "—")))))));
+  } catch (e) { box.replaceChildren(h("div", { class: "notice bad", role: "alert" }, e.message)); }
+}
+async function openRecord(ticker, day) {
+  try {
+    renderForecast(await api(`/api/record?ticker=${encodeURIComponent(ticker)}&date=${day}`));
+    showTab("forecast");
+  } catch (e) { alert(e.message); }
+}
+async function scoreNow(ticker) {
+  setStatus("Сверяю с фактом…");
+  try {
+    const r = await api("/api/score", { ticker });
+    setStatus(r.updated ? `Обновлено прогнозов: ${r.updated}.` : "Нет прогнозов, по которым торги уже прошли.");
+    if (!$("#view-rating").hidden) loadRating();
+    if (!$("#view-history").hidden) loadHistory();
+  } catch (e) { setStatus("Ошибка: " + e.message); }
+}
+
+/* ---------- вкладки и форма ---------- */
+function showTab(name) {
+  for (const n of ["forecast", "rating", "history"]) {
+    $("#view-" + n).hidden = n !== name;
+    $("#tab-" + n).setAttribute("aria-selected", String(n === name));
+  }
+  if (name === "rating") loadRating();
+  if (name === "history") loadHistory();
+}
+for (const n of ["forecast", "rating", "history"]) $("#tab-" + n).addEventListener("click", () => showTab(n));
+function setStatus(t) { $("#status").textContent = t; }
+
+$("#form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const btn = $("#run");
+  btn.disabled = true;
+  const dry = $("#dry").checked;
+  setStatus(dry ? "Считаю…" : "Агенты работают и спорят. Это может занять около минуты…");
+  try {
+    const rec = await api("/api/forecast", { ticker: $("#ticker").value, date: $("#date").value,
+      dry_run: dry, fundamentals: $("#fund").checked });
+    renderForecast(rec);
+    showTab("forecast");
+    setStatus("Готово.");
+  } catch (e) {
+    setStatus("");
+    $("#result").replaceChildren(h("div", { class: "notice bad", role: "alert" }, "Ошибка: " + e.message));
+    showTab("forecast");
+  } finally { btn.disabled = false; }
+});
+
+(async function init() {
+  $("#date").value = nextWeekday();
+  try {
+    CONFIG = await api("/api/config");
+    const notes = [];
+    if (!CONFIG.has_key) notes.push("ANTHROPIC_API_KEY не задан: доступен только режим «Без вызова модели».");
+    if (!CONFIG.sec_ready) notes.push("ARENA_SEC_USER_AGENT не задан: фундаментальные данные SEC недоступны.");
+    if (notes.length) $("#config-note").replaceChildren(h("div", { class: "notice info" }, notes.join(" ")));
+  } catch (e) { setStatus("Не удалось получить настройки: " + e.message); }
+})();
+</script>
+</body>
+</html>
